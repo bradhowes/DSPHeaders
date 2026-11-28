@@ -93,6 +93,13 @@ struct MultiParameterEffect : public EventProcessor<MultiParameterEffect>
   delete self.effect;
 }
 
+/// Enable bypass before rendering starts, so it takes effect immediately instead of crossfading.
+- (void)startBypassed {
+  self.effect->deallocateRenderResources();
+  self.effect->setBypass(true);
+  [self setRenderingFormat];
+}
+
 - (void)testInit {
   XCTAssertTrue(self.effect->isRendering());
 }
@@ -160,7 +167,7 @@ AURenderPullInputBlock mockPullInput = ^(AudioUnitRenderActionFlags* actionFlags
 };
 
 - (void)testProcessAndRenderNoPullInput {
-  self.effect->setBypass(true);
+  [self startBypassed];
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount maxFrames = 512;
 
@@ -181,6 +188,109 @@ AURenderPullInputBlock mockPullInput = ^(AudioUnitRenderActionFlags* actionFlags
   AudioBuffer& right = outputData->mBuffers[1];
   XCTAssertEqual(right.mNumberChannels, 1);
   XCTAssertEqual(right.mDataByteSize, maxFrames * sizeof(AUValue));
+}
+
+/// Kernel that outputs silence, so in a crossfade the output is the unprocessed input scaled by (1 - wet mix).
+struct SilenceEffect : public EventProcessor<SilenceEffect>
+{
+  using super = EventProcessor<SilenceEffect>;
+
+  SilenceEffect() : super("silence") {}
+
+  void doRendering(BusBuffers, BusBuffers outs, AUAudioFrameCount frameCount) {
+    outs.clear(frameCount);
+    ++renderCount_;
+  }
+
+  int renderCount_{0};
+};
+
+AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionFlags*, const AudioTimeStamp*,
+                                                          AUAudioFrameCount frameCount, NSInteger,
+                                                          AudioBufferList* inputData) {
+  for (UInt32 channel = 0; channel < inputData->mNumberBuffers; ++channel) {
+    std::fill_n(static_cast<AUValue*>(inputData->mBuffers[channel].mData), frameCount, 1.0f);
+  }
+  return AUAudioUnitStatus(noErr);
+};
+
+- (void)testBypassCrossfadesWhileRendering {
+  SilenceEffect effect;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AUAudioFrameCount frames = 512;
+  effect.setRenderingFormat(1, format, frames);
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  AudioBufferList* outputData = [buffer mutableAudioBufferList];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+  auto fadeFrames = AUAudioFrameCount(44100.0 * SilenceEffect::bypassFadeSeconds);
+  auto step = 1.0f / fadeFrames;
+
+  // Not bypassed: all output comes from the kernel.
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  XCTAssertEqual(buffer.floatChannelData[0][frames - 1], 0.0f);
+
+  // Bypass while rendering fades from processed (0.0) to unprocessed (1.0) over `fadeFrames` with no jumps.
+  effect.setBypass(true);
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  for (UInt32 channel = 0; channel < outputData->mNumberBuffers; ++channel) {
+    auto ptr = buffer.floatChannelData[channel];
+    XCTAssertEqualWithAccuracy(ptr[0], step, 1.0e-6);
+    for (UInt32 frame = 1; frame < frames; ++frame) {
+      XCTAssertGreaterThanOrEqual(ptr[frame], ptr[frame - 1]);
+      XCTAssertLessThanOrEqual(ptr[frame] - ptr[frame - 1], step + 1.0e-6);
+    }
+    XCTAssertEqualWithAccuracy(ptr[fadeFrames - 1], 1.0f, 1.0e-4);
+    XCTAssertEqual(ptr[frames - 1], 1.0f);
+  }
+
+  // Once the fade is done, the kernel is no longer called and the input passes through.
+  auto renderCount = effect.renderCount_;
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  XCTAssertEqual(effect.renderCount_, renderCount);
+  XCTAssertEqual(buffer.floatChannelData[0][0], 1.0f);
+
+  // Turning bypass off fades back to the processed signal.
+  effect.setBypass(false);
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  XCTAssertEqualWithAccuracy(buffer.floatChannelData[0][0], 1.0f - step, 1.0e-6);
+  XCTAssertEqual(buffer.floatChannelData[0][frames - 1], 0.0f);
+}
+
+- (void)testBypassChangeMidFadeReverses {
+  SilenceEffect effect;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:1];
+  AUAudioFrameCount frames = 100;
+  effect.setRenderingFormat(1, format, frames);
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  AudioBufferList* outputData = [buffer mutableAudioBufferList];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+  auto step = 1.0f / AUAudioFrameCount(44100.0 * SilenceEffect::bypassFadeSeconds);
+
+  effect.setBypass(true);
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  auto last = buffer.floatChannelData[0][frames - 1];
+  XCTAssertGreaterThan(last, 0.0f);
+  XCTAssertLessThan(last, 1.0f);
+
+  // Reversing mid-fade continues from the current mix rather than jumping.
+  effect.setBypass(false);
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, outputData, nullptr, onesPullInput), noErr);
+  XCTAssertEqualWithAccuracy(buffer.floatChannelData[0][0], last - step, 1.0e-6);
+}
+
+- (void)testBypassSetBeforeRenderingIsImmediate {
+  SilenceEffect effect;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:1];
+  AUAudioFrameCount frames = 100;
+  effect.setBypass(true);
+  effect.setRenderingFormat(1, format, frames);
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+
+  XCTAssertEqual(effect.processAndRender(&timestamp, frames, 0, [buffer mutableAudioBufferList], nullptr,
+                                         onesPullInput), noErr);
+  XCTAssertEqual(effect.renderCount_, 0);
+  XCTAssertEqual(buffer.floatChannelData[0][0], 1.0f);
 }
 
 - (void)testProcessAndRenderBeforeSetRenderingFormat {
@@ -230,7 +340,7 @@ AURenderPullInputBlock mockPullInput = ^(AudioUnitRenderActionFlags* actionFlags
 }
 
 - (void)testProcessAndRenderWithPullInput {
-  self.effect->setBypass(true);
+  [self startBypassed];
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount maxFrames = 512;
 
@@ -258,7 +368,7 @@ AURenderPullInputBlock mockPullInput = ^(AudioUnitRenderActionFlags* actionFlags
 }
 
 - (void)testProcessAndRenderingInPlace {
-  self.effect->setBypass(true);
+  [self startBypassed];
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount maxFrames = 512;
 
@@ -657,7 +767,7 @@ struct MockInputReadingEffect : public EventProcessor<MockInputReadingEffect>
 }
 
 - (void)testBypassWithoutInputEmitsSilence {
-  self.effect->setBypass(true);
+  [self startBypassed];
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount frames = 512;
   AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
@@ -725,7 +835,7 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
 }
 
 - (void)testBypassAfterPullInputRenderEmitsSilenceWithoutInput {
-  self.effect->setBypass(true);
+  [self startBypassed];
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount frames = 512;
   AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];

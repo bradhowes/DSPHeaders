@@ -83,11 +83,13 @@ public:
   EventProcessor(os_log_t _Nonnull log) noexcept
   : log_{log}, derived_{static_cast<KernelType&>(*this)} {}
 
-  /**
-   Set the bypass mode.
+  /// The duration of the crossfade between processed and unprocessed samples when the bypass setting changes while
+  /// rendering. Switching instantly would cause an audible click.
+  static constexpr double bypassFadeSeconds = 0.01;
 
-   NOTE: we expose this to the kernel, but the AUv3 component has a value as well which actually does the
-   right thing when set to `true` in which case the kernel's rendering routines will not be called at all.
+  /**
+   Set the bypass mode. While rendering, the change crossfades over `bypassFadeSeconds` instead of switching
+   instantly. Once fully bypassed, the kernel's rendering routines are not called at all.
 
    @param bypass if true disable filter processing and just copy samples from input to output
    */
@@ -138,6 +140,14 @@ public:
 
     // Setup sample buffers to have the right format and capacity. This is constant as long as rendering is active.
     for (auto& entry : outputBusses_) entry.allocate(format, maxFramesToRender);
+
+    // Storage for the unprocessed samples during a bypass crossfade, so that it does not allocate while rendering.
+    dryBuffers_.resize(channelCount);
+    for (auto& buffer : dryBuffers_) buffer.assign(maxFramesToRender, 0.0);
+
+    // Start each bus fully in the current bypass state. Only changes made while rendering are crossfaded.
+    wetMix_.assign(outputBusses_.size(), isBypassed() ? 0.0 : 1.0);
+    bypassFadeStep_ = AUValue(1.0 / std::max(1.0, sampleRate_ * bypassFadeSeconds));
 
     setRendering(true);
   }
@@ -426,23 +436,90 @@ private:
     // input samples for the same frames it is rendering.
     outputFacet.setOffset(processed);
     if (inputFacet_.isLinked()) inputFacet_.setOffset(processed);
-    if (isBypassed()) {
-      // If we have input samples from an upstream node, either use the sample buffers directly or copy samples over
-      // to the output buffer. Otherwise there is nothing to pass through, so emit silence rather than leaving whatever
-      // the output buffer held before. The output pointers are already offset to `processed`.
-      if (inputFacet_.isLinked()) {
-        inputFacet_.copyInto(outputFacet, processed, frameCount);
+
+    // The amount of processed ("wet") signal in the output: 1.0 when active, 0.0 when bypassed, and in between while
+    // crossfading after a bypass change.
+    auto& wetMix{wetMix_[size_t(outputBusNumber)]};
+    AUValue target = isBypassed() ? 0.0 : 1.0;
+
+    if (wetMix == target) {
+      if (target == 0.0) {
+        writeDry(outputFacet, processed, frameCount);
       } else {
-        outputFacet.busBuffers().clear(frameCount);
+        renderWet(outputBusNumber, outputFacet, frameCount);
+      }
+      return;
+    }
+
+    crossfade(outputBusNumber, outputFacet, frameCount, wetMix, target);
+  }
+
+  /**
+   Write unprocessed samples to the output. If we have input samples from an upstream node, either use the sample
+   buffers directly or copy samples over to the output buffer. Otherwise there is nothing to pass through, so emit
+   silence rather than leaving whatever the output buffer held before. The output pointers are already offset to
+   `processed`.
+   */
+  inline void writeDry(BusBufferFacet& outputFacet, AUAudioFrameCount processed, AUAudioFrameCount frameCount) noexcept {
+    if (inputFacet_.isLinked()) {
+      inputFacet_.copyInto(outputFacet, processed, frameCount);
+    } else {
+      outputFacet.busBuffers().clear(frameCount);
+    }
+  }
+
+  /// Have the kernel write processed samples to the output.
+  inline void renderWet(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount) noexcept {
+    if constexpr(HasDoRenderingWithOutputBus<KernelType>) {
+      derived_.doRendering(outputBusNumber, inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
+    }
+    else if constexpr(HasDoRendering<KernelType>) {
+      derived_.doRendering(inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
+    }
+  }
+
+  /**
+   Blend unprocessed and processed samples, moving `wetMix` toward `target` by `bypassFadeStep_` per frame. A bypass
+   change in the middle of a fade just reverses direction from the current mix, so there is no discontinuity.
+
+   @param outputBusNumber the bus being rendered
+   @param outputFacet the output buffers, already offset to the frames being rendered
+   @param frameCount the number of frames to render
+   @param wetMix the current mix for the bus, updated on return
+   @param target the mix to move toward
+   */
+  void crossfade(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount, AUValue& wetMix,
+                 AUValue target) noexcept {
+    // Save the unprocessed samples first, since in-place rendering overwrites the input with the kernel's output.
+    auto channelCount = std::min(outputFacet.channelCount(), dryBuffers_.size());
+    if (inputFacet_.isLinked()) {
+      auto ins = inputFacet_.busBuffers();
+      for (size_t channel = 0; channel < channelCount; ++channel) {
+        std::copy_n(ins[channel], frameCount, dryBuffers_[channel].data());
       }
     } else {
-      if constexpr(HasDoRenderingWithOutputBus<KernelType>) {
-        derived_.doRendering(outputBusNumber, inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
-      }
-      else if constexpr(HasDoRendering<KernelType>) {
-        derived_.doRendering(inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
+      for (size_t channel = 0; channel < channelCount; ++channel) {
+        std::fill_n(dryBuffers_[channel].data(), frameCount, AUValue(0.0));
       }
     }
+
+    renderWet(outputBusNumber, outputFacet, frameCount);
+
+    auto step = target > wetMix ? bypassFadeStep_ : -bypassFadeStep_;
+    auto outs = outputFacet.busBuffers();
+    AUValue mix = wetMix;
+    for (size_t channel = 0; channel < channelCount; ++channel) {
+      auto out = outs[channel];
+      auto dry = dryBuffers_[channel].data();
+      mix = wetMix;
+      for (AUAudioFrameCount frame = 0; frame < frameCount; ++frame) {
+        mix += step;
+        if ((step > 0.0 && mix > target) || (step < 0.0 && mix < target)) mix = target;
+        out[frame] = dry[frame] + (out[frame] - dry[frame]) * mix;
+      }
+    }
+
+    wetMix = mix;
   }
 
   /**
@@ -515,6 +592,13 @@ private:
 
   std::atomic<bool> bypassed_{false};
   std::atomic<bool> rendering_{false};
+
+  /// Per-bus amount of processed signal in the output. Only used by the render thread or when not rendering.
+  std::vector<AUValue> wetMix_{};
+  /// The change in `wetMix_` per frame while crossfading after a bypass change.
+  AUValue bypassFadeStep_{1.0};
+  /// Holds unprocessed samples during a crossfade, one buffer per channel sized to the maximum frame count.
+  std::vector<std::vector<AUValue>> dryBuffers_{};
 
   double sampleRate_{};
 
