@@ -58,6 +58,10 @@ namespace DSPHeaders {
    Pass a `treeBasedRampDuration` of 0 or 1 to `setRenderingFormat` to apply them (and UI changes) immediately.
  - `AURenderEventParameterRamp` events ramp over the host's requested duration, converted from frames to render calls
    with `rampFramesToRenderCalls`
+
+ Note that an incompletely specified `KernelType` results in a _runtime_ error. One can also use the `ValidatedKernel` struct
+ below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently possible to do
+ within `EventProcessor` itself.
  */
 template <typename KernelType>
 class EventProcessor {
@@ -73,7 +77,9 @@ public:
    @param name the name to use for logging
    */
   EventProcessor(std::string name) noexcept
-  : log_{os_log_create(name.c_str(), "Kernel")}, derived_{static_cast<KernelType&>(*this)} {}
+  : log_{os_log_create(name.c_str(), "Kernel")}, derived_{static_cast<KernelType&>(*this)} {
+    static_assert(IsViableKernelType<KernelType>, "KernelType must satisfy IsViableKernelType");
+  }
 
   /**
    Construct new instance.
@@ -81,7 +87,9 @@ public:
    @param log the logger to use for logging
    */
   EventProcessor(os_log_t _Nonnull log) noexcept
-  : log_{log}, derived_{static_cast<KernelType&>(*this)} {}
+  : log_{log}, derived_{static_cast<KernelType&>(*this)} {
+    static_assert(IsViableKernelType<KernelType>, "KernelType must satisfy IsViableKernelType");
+  }
 
   /// The duration of the crossfade between processed and unprocessed samples when the bypass setting changes while
   /// rendering. Switching instantly would cause an audible click.
@@ -334,7 +342,7 @@ protected:
   /**
    Visit registered parameters and see if they have a change pending from the AUParameterTree.
 
-   @returns true if there is was a new change
+   @returns true if there was a new change
    */
   bool checkForParameterValueChanges() noexcept {
     auto changed = false;
@@ -442,16 +450,15 @@ private:
     auto& wetMix{wetMix_[size_t(outputBusNumber)]};
     AUValue target = isBypassed() ? 0.0 : 1.0;
 
-    if (wetMix == target) {
+    if (wetMix == target) [[likely]] {
       if (target == 0.0) {
         writeDry(outputFacet, processed, frameCount);
       } else {
         renderWet(outputBusNumber, outputFacet, frameCount);
       }
-      return;
+    } else {
+      crossfade(outputBusNumber, outputFacet, frameCount, wetMix, target);
     }
-
-    crossfade(outputBusNumber, outputFacet, frameCount, wetMix, target);
   }
 
   /**
