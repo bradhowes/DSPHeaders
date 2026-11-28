@@ -183,6 +183,52 @@ AURenderPullInputBlock mockPullInput = ^(AudioUnitRenderActionFlags* actionFlags
   XCTAssertEqual(right.mDataByteSize, maxFrames * sizeof(AUValue));
 }
 
+- (void)testProcessAndRenderBeforeSetRenderingFormat {
+  MockEffect effect;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:512];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+
+  XCTAssertFalse(effect.isRendering());
+  XCTAssertEqual(effect.processAndRender(&timestamp, 512, 0, [buffer mutableAudioBufferList], nullptr, mockPullInput),
+                 kAudioUnitErr_Uninitialized);
+  XCTAssertTrue(effect.frameCounts_.empty());
+}
+
+- (void)testProcessAndRenderAfterDeallocateRenderResources {
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:512];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+
+  self.effect->deallocateRenderResources();
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 512, 0, [buffer mutableAudioBufferList], nullptr,
+                                               mockPullInput),
+                 kAudioUnitErr_Uninitialized);
+  XCTAssertTrue(self.effect->frameCounts_.empty());
+
+  // Rendering works again once resources are allocated again.
+  [self setRenderingFormat];
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 512, 0, [buffer mutableAudioBufferList], nullptr,
+                                               mockPullInput),
+                 noErr);
+  XCTAssertEqual(self.effect->frameCounts_.size(), 1);
+}
+
+- (void)testProcessAndRenderInvalidOutputBus {
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:512];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+
+  // Only one output bus was set up in `setUp`.
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 512, 1, [buffer mutableAudioBufferList], nullptr,
+                                               mockPullInput),
+                 kAudioUnitErr_Uninitialized);
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 512, -1, [buffer mutableAudioBufferList], nullptr,
+                                               mockPullInput),
+                 kAudioUnitErr_Uninitialized);
+  XCTAssertTrue(self.effect->frameCounts_.empty());
+}
+
 - (void)testProcessAndRenderWithPullInput {
   self.effect->setBypass(true);
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];

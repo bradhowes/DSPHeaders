@@ -191,12 +191,19 @@ public:
    @param output the buffer to hold the rendered samples
    @param realtimeEventListHead pointer to the first AURenderEvent (may be null)
    @param pullInputBlock the closure to call to obtain upstream samples (should be NULL for instruments)
+   @returns `noErr` on success, or `kAudioUnitErr_Uninitialized` if called before `setRenderingFormat`, after
+   `deallocateRenderResources`, or for an output bus that was not set up
    */
   AUAudioUnitStatus processAndRender(const AudioTimeStamp* _Nonnull timestamp, UInt32 frameCount, NSInteger outputBusNumber,
                                      AudioBufferList* _Nonnull output, const AURenderEvent* _Nullable realtimeEventListHead,
                                      AURenderPullInputBlock _Nullable pullInputBlock) noexcept {
+    // Hosts should not render without allocated resources, but some do briefly during setup or teardown. Without this
+    // check, a render before the first `setRenderingFormat` would index an empty `outputBusses_`. A negative bus number
+    // converts to a huge index, so it is rejected here as well.
     size_t outputBusIndex = size_t(outputBusNumber);
-    assert(outputBusIndex < outputBusses_.size());
+    if (!isRendering() || outputBusIndex >= outputBusses_.size()) [[unlikely]] {
+      return kAudioUnitErr_Uninitialized;
+    }
 
     // Get a buffer to use to read into if there is a `pullInputBlock`. We will also modify it in-place if necessary
     // use it for an output buffer if necessary.
