@@ -38,8 +38,8 @@ namespace DSPHeaders {
  invoke at the appropriate times but without any virtual dispatching. The only one that is required is
  the `doRendering` method.
 
- - doRendering -- perform rendering of samples. There are two versions, one that provides the outputBus index and one that does
- not.
+ - doRendering -- perform rendering of samples. There are two versions, one that provides the outputBus index and one
+ that does not.
  - doSetImmediateParameterValue [optional] -- set a parameter value from within the render loop. The default action
  is to invoke the parameter's setImmediate method.
  - doSetPendingParameterValue [optional] -- set a paramete value from outside render loop (AUParameterTree)
@@ -60,8 +60,8 @@ namespace DSPHeaders {
    with `rampFramesToRenderCalls`
 
  Note that an incompletely specified `KernelType` results in a _runtime_ error. One can also use the `ValidatedKernel` struct
- below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently possible to do
- within `EventProcessor` itself.
+ below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently
+ possible to do within `EventProcessor` itself.
  */
 template <typename KernelType>
 class EventProcessor {
@@ -77,7 +77,7 @@ public:
    @param name the name to use for logging
    */
   EventProcessor(std::string name) noexcept
-  : log_{os_log_create(name.c_str(), "Kernel")}, derived_{static_cast<KernelType&>(*this)} {
+    : log_{os_log_create(name.c_str(), "Kernel")}, derived_{static_cast<KernelType&>(*this)} {
     static_assert(IsViableKernelType<KernelType>, "KernelType must satisfy IsViableKernelType");
   }
 
@@ -87,7 +87,7 @@ public:
    @param log the logger to use for logging
    */
   EventProcessor(os_log_t _Nonnull log) noexcept
-  : log_{log}, derived_{static_cast<KernelType&>(*this)} {
+    : log_{log}, derived_{static_cast<KernelType&>(*this)} {
     static_assert(IsViableKernelType<KernelType>, "KernelType must satisfy IsViableKernelType");
   }
 
@@ -115,8 +115,8 @@ public:
   /**
    Update kernel and buffers to support the given format.
 
-   @param busCount the number of busses being used in the audio processing flow. For multi-bus outputs, only the first one will
-   see MIDI and parameter value changes (see `render` below).
+   @param busCount the number of busses being used in the audio processing flow. For multi-bus outputs, only the first
+   one will see MIDI and parameter value changes (see `render` below).
    @param format the sample format to expect
    @param maxFramesToRender the maximum number of frames to expect on input
    @param treeBasedRampDuration the number of render calls to ramp a parameter value change made outside the render
@@ -144,8 +144,8 @@ public:
     // facets_.emplace_back();
 
     // Setup facets to have the right channel count so we do not allocate while rendering.
-    for (auto& facet : outputFacets_) facet.setChannelCount(channelCount);
-    for (auto& facet : internalOutputFacets_) facet.setChannelCount(channelCount);
+    for (auto& facet : outputFacets_) { facet.setChannelCount(channelCount); }
+    for (auto& facet : internalOutputFacets_) { facet.setChannelCount(channelCount); }
     inputFacet_.setChannelCount(channelCount);
 
     // Setup sample buffers to have the right format and capacity. This is constant as long as rendering is active.
@@ -156,7 +156,7 @@ public:
 
     // Storage for the unprocessed samples during a bypass crossfade, so that it does not allocate while rendering.
     dryBuffers_.resize(channelCount);
-    for (auto& buffer : dryBuffers_) buffer.assign(maxFramesToRender, 0.0);
+    for (auto& buffer : dryBuffers_) { buffer.assign(maxFramesToRender, 0.0); }
 
     // Start each bus fully in the current bypass state. Only changes made while rendering are crossfaded.
     wetMix_.assign(outputBusses_.size(), isBypassed() ? 0.0 : 1.0);
@@ -173,11 +173,11 @@ public:
    */
   void deallocateRenderResources() noexcept {
     setRendering(false);
-    for (auto& facet : outputFacets_) facet.unlink();
-    for (auto& facet : internalOutputFacets_) facet.unlink();
+    for (auto& facet : outputFacets_) { facet.unlink(); }
+    for (auto& facet : internalOutputFacets_) { facet.unlink(); }
     // The input facet may point into the bus buffers released below, so it must not stay linked to them.
     inputFacet_.unlink();
-    for (auto& bus : outputBusses_) bus.release();
+    for (auto& bus : outputBusses_) { bus.release(); }
   }
 
   /**
@@ -255,14 +255,14 @@ public:
       // Both facets now refer to `output`, whose frame count was just set above, and `pullInput` sets it again before
       // pulling, so there is no need to set it here as well.
       // This cannot fail once the output facet has accepted the same buffer list, but check anyway.
-      if (auto status = inputFacet_.assignBufferList(output, outputBus.mutableAudioBufferList()); status != noErr)
-        [[unlikely]] {
+      auto status = inputFacet_.assignBufferList(output, outputBus.mutableAudioBufferList());
+      if (status != noErr) [[unlikely]] {
         os_log_error(log_, "processAndRender END - invalid input buffer list: %d", status);
         return status;
       }
 
       AudioUnitRenderActionFlags actionFlags = 0;
-      auto status = inputFacet_.pullInput(&actionFlags, timestamp, frameCount, outputBusNumber, pullInputBlock);
+      status = inputFacet_.pullInput(&actionFlags, timestamp, frameCount, outputBusNumber, pullInputBlock);
       if (status != noErr) [[unlikely]] {
         os_log_error(log_, "processAndRender END - invalid response from pullInputBlock: %d", status);
         return status;
@@ -293,7 +293,7 @@ public:
    @returns the ramp duration in render calls, or 0 for an immediate change
    */
   static constexpr AUAudioFrameCount rampFramesToRenderCalls(AUAudioFrameCount rampFrames,
-                                                             AUAudioFrameCount blockFrames) noexcept {
+      AUAudioFrameCount blockFrames) noexcept {
     assert(blockFrames > 0);
     return rampFrames == 0 ? 0 : 1 + (rampFrames - 1) / blockFrames;
   }
@@ -334,7 +334,7 @@ protected:
   void registerParameter(Parameters::Base& parameter) {
     auto result = parameters_.emplace(parameter.address(), parameter);
     assert(result.second);
-    if (result.second) parameterList_.push_back(parameter);
+    if (result.second) { parameterList_.push_back(parameter); }
   }
 
   /**
@@ -371,36 +371,37 @@ protected:
 private:
   bool setPendingParameterValue(AUParameterAddress address, AUValue value) noexcept {
     os_log_info(log_, "setPendingParameterValue - %llu %f", address, value);
-    if constexpr (HasSetPendingParameterValue<KernelType>) return derived_.doSetPendingParameterValue(address, value);
+    if constexpr (HasSetPendingParameterValue<KernelType>) { return derived_.doSetPendingParameterValue(address, value); }
     auto pos = parameters_.find(address);
     return pos != parameters_.end() ? pos->second.get().setPending(value), true : false;
   }
 
   bool setImmediateParameterValue(AUParameterAddress address, AUValue value, AUAudioFrameCount duration) noexcept {
     // Called from the render thread for parameter events, so treat this as render-thread logging.
-    if constexpr (renderLoggingEnabled) os_log_info(log_, "setImmediateParameterValue - %llu %f", address, value);
-    if constexpr (HasSetImmediateParameterValue<KernelType>)
+    if constexpr (renderLoggingEnabled) { os_log_info(log_, "setImmediateParameterValue - %llu %f", address, value); }
+    if constexpr (HasSetImmediateParameterValue<KernelType>) {
       return derived_.doSetImmediateParameterValue(address, value, duration);
+    }
     auto pos = parameters_.find(address);
     return pos != parameters_.end() ? pos->second.get().setImmediate(value, duration), true : false;
   }
 
   AUValue getPendingParameterValue(AUParameterAddress address) const noexcept {
-    if constexpr (HasGetPendingParameterValue<KernelType>) return derived_.doGetPendingParameterValue(address);
+    if constexpr (HasGetPendingParameterValue<KernelType>) { return derived_.doGetPendingParameterValue(address); }
     auto pos = parameters_.find(address);
     return pos != parameters_.end() ? pos->second.get().getPending() : 0.0;
   }
 
   AUValue getImmediateParameterValue(AUParameterAddress address) const noexcept {
-    if constexpr (HasGetImmediateParameterValue<KernelType>) return derived_.doGetImmediateParameterValue(address);
+    if constexpr (HasGetImmediateParameterValue<KernelType>) { return derived_.doGetImmediateParameterValue(address); }
     auto pos = parameters_.find(address);
     return pos != parameters_.end() ? pos->second.get().getImmediate() : 0.0;
   }
 
   void renderingStateChanged() noexcept {
-    for (Parameters::Base& param : parameterList_) param.stopRamping();
+    for (Parameters::Base& param : parameterList_) { param.stopRamping(); }
     rampRemaining_ = 0;
-    if constexpr (HasRenderingStateChangedT<KernelType>) derived_.doRenderingStateChanged(isRendering());
+    if constexpr (HasRenderingStateChangedT<KernelType>) { derived_.doRenderingStateChanged(isRendering()); }
   }
 
   void render(NSInteger outputBusNumber, AudioTimeStamp const* _Nonnull timestamp, AUAudioFrameCount frameCount,
@@ -450,8 +451,8 @@ private:
     // let the kernel render into our buffers. The input buffers must move with them so that the kernel reads the
     // input samples for the same frames it is rendering.
     outputFacet.setOffset(processed);
-    for (auto& facet : internalOutputFacets_) facet.setOffset(processed);
-    if (inputFacet_.isLinked()) inputFacet_.setOffset(processed);
+    for (auto& facet : internalOutputFacets_) { facet.setOffset(processed); }
+    if (inputFacet_.isLinked()) { inputFacet_.setOffset(processed); }
 
     // The amount of processed ("wet") signal in the output: 1.0 when active, 0.0 when bypassed, and in between while
     // crossfading after a bypass change.
@@ -487,8 +488,7 @@ private:
   inline void renderWet(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount) noexcept {
     if constexpr(HasDoRenderingWithOutputBus<KernelType>) {
       derived_.doRendering(outputBusNumber, inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
-    }
-    else if constexpr(HasDoRendering<KernelType>) {
+    } else if constexpr(HasDoRendering<KernelType>) {
       derived_.doRendering(inputFacet_.busBuffers(), outputFacet.busBuffers(), frameCount);
     }
   }
@@ -529,7 +529,7 @@ private:
       mix = wetMix;
       for (AUAudioFrameCount frame = 0; frame < frameCount; ++frame) {
         mix += step;
-        if ((step > 0.0 && mix > target) || (step < 0.0 && mix < target)) mix = target;
+        if ((step > 0.0 && mix > target) || (step < 0.0 && mix < target)) { mix = target; }
         out[frame] = dry[frame] + (out[frame] - dry[frame]) * mix;
       }
     }
@@ -549,48 +549,48 @@ private:
     }
   }
 
-  AURenderEvent const* _Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const* _Nonnull event,
-                                                    AUAudioFrameCount blockFrames) noexcept {
-    if constexpr (renderLoggingEnabled) os_log_info(log_, "%lu processingEventsUntil BEGIN - %p", renderCounter_, event);
+  AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nonnull event,
+      AUAudioFrameCount blockFrames) noexcept {
+    if constexpr (renderLoggingEnabled) { os_log_info(log_, "%lu processingEventsUntil BEGIN - %p", renderCounter_, event); }
     while (event != nullptr && event->head.eventSampleTime <= now) {
       switch (event->head.eventType) {
-        case AURenderEventParameter:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
-                        event->parameter.value);
-          }
-          // Deliberately smoothed over the tree-based ramp duration instead of applied immediately. See the class
-          // documentation.
-          processEventParameterChange(event->parameter, treeBasedRampDuration_);
-          break;
+      case AURenderEventParameter:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
+                      event->parameter.value);
+        }
+        // Deliberately smoothed over the tree-based ramp duration instead of applied immediately. See the class
+        // documentation.
+        processEventParameterChange(event->parameter, treeBasedRampDuration_);
+        break;
 
-        case AURenderEventParameterRamp:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
-                        event->parameter.value, event->parameter.rampDurationSampleFrames);
-          }
-          processEventParameterChange(event->parameter,
-                                      rampFramesToRenderCalls(event->parameter.rampDurationSampleFrames, blockFrames));
-          break;
+      case AURenderEventParameterRamp:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
+                      event->parameter.value, event->parameter.rampDurationSampleFrames);
+        }
+        processEventParameterChange(event->parameter,
+                                    rampFramesToRenderCalls(event->parameter.rampDurationSampleFrames, blockFrames));
+        break;
 
-        case AURenderEventMIDI:
-        case AURenderEventMIDISysEx:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
-                        event->head.eventSampleTime);
-          }
-          if constexpr (HasMIDIEventV1<KernelType>) {
-            derived_.doMIDIEvent(event->MIDI);
-          }
-          break;
+      case AURenderEventMIDI:
+      case AURenderEventMIDISysEx:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
+                      event->head.eventSampleTime);
+        }
+        if constexpr (HasMIDIEventV1<KernelType>) {
+          derived_.doMIDIEvent(event->MIDI);
+        }
+        break;
 
-        case AURenderEventMIDIEventList:
-          if constexpr (renderLoggingEnabled) os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events");
-          // TODO: handle MIDI v2 packets
-          break;
+      case AURenderEventMIDIEventList:
+        if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
+        // TODO: handle MIDI v2 packets
+        break;
 
-        default:
-          break;
+      default:
+        break;
       }
       event = event->head.next;
     }
