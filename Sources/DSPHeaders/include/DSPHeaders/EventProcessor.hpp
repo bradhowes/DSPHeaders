@@ -137,6 +137,7 @@ public:
     while (outputBusses_.size() < size_t(busCount)) {
       outputBusses_.emplace_back();
       outputFacets_.emplace_back();
+      internalOutputFacets_.emplace_back();
     }
 
     // Extra facet at end is reserved for `pullInputBlock` processing to hold input samples.
@@ -144,10 +145,14 @@ public:
 
     // Setup facets to have the right channel count so we do not allocate while rendering.
     for (auto& facet : outputFacets_) facet.setChannelCount(channelCount);
+    for (auto& facet : internalOutputFacets_) facet.setChannelCount(channelCount);
     inputFacet_.setChannelCount(channelCount);
 
     // Setup sample buffers to have the right format and capacity. This is constant as long as rendering is active.
-    for (auto& entry : outputBusses_) entry.allocate(format, maxFramesToRender);
+    for (size_t index = 0; index < outputBusses_.size(); ++index) {
+      outputBusses_[index].allocate(format, maxFramesToRender);
+      internalOutputFacets_[index].assignBufferList(outputBusses_[index].mutableAudioBufferList());
+    }
 
     // Storage for the unprocessed samples during a bypass crossfade, so that it does not allocate while rendering.
     dryBuffers_.resize(channelCount);
@@ -169,6 +174,7 @@ public:
   void deallocateRenderResources() noexcept {
     setRendering(false);
     for (auto& facet : outputFacets_) facet.unlink();
+    for (auto& facet : internalOutputFacets_) facet.unlink();
     // The input facet may point into the bus buffers released below, so it must not stay linked to them.
     inputFacet_.unlink();
     for (auto& bus : outputBusses_) bus.release();
@@ -337,7 +343,8 @@ protected:
    @param bus the bus to whose buffers will be pointed to
    @returns BusBuffers instance
    */
-  BusBuffers busBuffers(size_t bus) noexcept { return outputFacets_[bus].busBuffers(); }
+  // Other buses must use owned storage: a host's output buffer is valid only for its render call.
+  BusBuffers busBuffers(size_t bus) noexcept { return internalOutputFacets_[bus].busBuffers(); }
 
   /**
    Visit registered parameters and see if they have a change pending from the AUParameterTree.
@@ -443,6 +450,7 @@ private:
     // let the kernel render into our buffers. The input buffers must move with them so that the kernel reads the
     // input samples for the same frames it is rendering.
     outputFacet.setOffset(processed);
+    for (auto& facet : internalOutputFacets_) facet.setOffset(processed);
     if (inputFacet_.isLinked()) inputFacet_.setOffset(processed);
 
     // The amount of processed ("wet") signal in the output: 1.0 when active, 0.0 when bypassed, and in between while
@@ -593,6 +601,7 @@ private:
   KernelType& derived_;
   std::vector<BusSampleBuffer> outputBusses_{};
   std::vector<BusBufferFacet> outputFacets_{};
+  std::vector<BusBufferFacet> internalOutputFacets_{};
   BusBufferFacet inputFacet_{};
   AUAudioFrameCount treeBasedRampDuration_{0};
   AUAudioFrameCount rampRemaining_{0};

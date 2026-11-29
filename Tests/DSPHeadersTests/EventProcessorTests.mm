@@ -69,6 +69,22 @@ struct MultiParameterEffect : public EventProcessor<MultiParameterEffect>
   Parameters::Float third_{3, 0.0};
 };
 
+/// A multi-output instrument that writes an effects send while rendering its main bus.
+struct MultiBusInstrument : public EventProcessor<MultiBusInstrument>
+{
+  MultiBusInstrument() : EventProcessor("multi-bus") {}
+  BusBuffers busForTest() { return busBuffers(2); }
+
+  void doRendering(NSInteger bus, BusBuffers, BusBuffers, AUAudioFrameCount frameCount) {
+    if (bus != 0) return;
+    auto send = busBuffers(2);
+    for (size_t channel = 0; channel < send.size(); ++channel) {
+      auto samples = send.channel(channel, frameCount);
+      for (auto& sample : samples) sample = 0.25f;
+    }
+  }
+};
+
 @interface EventProcessorTests : XCTestCase
 @property MockEffect* effect;
 @end
@@ -98,6 +114,41 @@ struct MultiParameterEffect : public EventProcessor<MultiParameterEffect>
   self.effect->deallocateRenderResources();
   self.effect->setBypass(true);
   [self setRenderingFormat];
+}
+
+- (void)testAuxiliaryBusDoesNotRetainHostBuffers {
+  MultiBusInstrument instrument;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AUAudioFrameCount frames = 512;
+  instrument.setRenderingFormat(3, format, frames);
+
+  AVAudioPCMBuffer* oldOutput = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  auto oldList = oldOutput.mutableAudioBufferList;
+  for (UInt32 channel = 0; channel < oldList->mNumberBuffers; ++channel) {
+    std::fill_n(static_cast<AUValue*>(oldList->mBuffers[channel].mData), frames, 7.0f);
+  }
+  AudioTimeStamp timestamp{};
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 2, oldList, nullptr, nullptr), noErr);
+
+  AVAudioPCMBuffer* mainOutput = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  AUParameterEvent event{};
+  event.eventSampleTime = 100;
+  auto eventList = reinterpret_cast<AURenderEvent*>(&event);
+  eventList->head.eventType = AURenderEventParameter;
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, mainOutput.mutableAudioBufferList, eventList, nullptr), noErr);
+
+  // Bus 0 must never write to the host's earlier bus 2 buffer.
+  for (UInt32 channel = 0; channel < oldList->mNumberBuffers; ++channel) {
+    auto samples = static_cast<AUValue*>(oldList->mBuffers[channel].mData);
+    XCTAssertEqual(std::count(samples, samples + frames, 7.0f), frames);
+  }
+
+  auto send = instrument.busForTest();
+  for (size_t channel = 0; channel < send.size(); ++channel) {
+    // makeFrames offsets the auxiliary facets; the final slice starts at 100.
+    auto samples = send.channel(channel, frames - 100);
+    XCTAssertEqual(std::count(samples.begin(), samples.end(), 0.25f), frames - 100);
+  }
 }
 
 - (void)testInit {
