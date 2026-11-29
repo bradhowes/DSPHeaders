@@ -10,7 +10,7 @@ repos:
   - id: check-added-large-files
 - repo: local
   hooks:
-  - id: unsafe-flags-check
+  - id: validate_package_swift
     name: Check for unsafeFlags being used
-    entry: ./unsafe_flags_check
+    entry: ./pre-commit-hooks/validate_package_swift
     language: unsupported
