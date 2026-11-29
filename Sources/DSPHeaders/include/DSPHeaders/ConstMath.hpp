@@ -145,12 +145,12 @@ constexpr ValueType mantissa(ValueType x) noexcept {
 
 template <typename ValueType>
 constexpr ValueType sin_cfrac(ValueType x2, int k = 2, int n = 40) {
-  return (n == 0) ? k * (k + 1) - x2 : k * (k + 1) - x2 + (k * (k + 1) * x2) / sin_cfrac(x2, k + 2, n - 1);
+  return (n == 0) ? ValueType(k * (k + 1)) - x2 : ValueType(k * (k + 1)) - x2 + ValueType(k * (k + 1)) * x2 / sin_cfrac(x2, k + 2, n - 1);
 }
 
 template <typename ValueType>
 constexpr ValueType exp_frac_helper(ValueType x2, int iter = 5, int k = 6) {
-  return (iter > 0) ? k + x2 / exp_frac_helper(x2, iter - 1, k + 4) : k + x2 / (k + 4);
+  return (iter > 0) ? ValueType(k) + x2 / exp_frac_helper(x2, iter - 1, k + 4) : ValueType(k) + x2 / ValueType(k + 4);
 }
 
 template <typename ValueType>

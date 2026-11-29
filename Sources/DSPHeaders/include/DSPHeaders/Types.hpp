@@ -24,7 +24,7 @@ constexpr auto valueOf(T index) noexcept { return std::to_underlying(index); }
 constexpr long double operator ""_F(long double value) { return value; }
 
 /// Literal operator that generates `Float` values from the literal content.
-constexpr long double operator ""_F(unsigned long long value) { return value; }
+constexpr long double operator ""_F(unsigned long long value) { return static_cast<long double>(value); }
 
 /// True if `checkedVectorIndexing` validates indices, which is enabled by defining `CHECKED_VECTOR_INDEXING=1`. Because
 /// this header is part of a Clang module, define it as a compiler flag for the whole build rather than with a `#define`

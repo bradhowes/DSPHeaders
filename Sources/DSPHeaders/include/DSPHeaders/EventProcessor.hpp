@@ -549,7 +549,7 @@ private:
     }
   }
 
-  AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nonnull event,
+  AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event,
       AUAudioFrameCount blockFrames) noexcept {
     if constexpr (renderLoggingEnabled) { os_log_info(log_, "%lu processingEventsUntil BEGIN - %p", renderCounter_, event); }
     while (event != nullptr && event->head.eventSampleTime <= now) {

@@ -135,7 +135,7 @@ struct Coefficients {
     ValueType beta{ValueType{0.5} * (ValueType{1.0} - dsinTheta) / (ValueType{1.0} + dsinTheta)};
     ValueType gamma{(ValueType{0.5} + beta) * std::cos(theta)};
     ValueType alpha{(ValueType{0.5} + beta - gamma) / ValueType{2.0}};
-    return Coefficients(alpha, 2.0 * alpha, alpha, -2.0 * gamma, 2.0 * beta);
+    return Coefficients(alpha, ValueType(2.0) * alpha, alpha, ValueType(-2.0) * gamma, ValueType(2.0) * beta);
   }
 
   /**
