@@ -19,28 +19,32 @@ default: report
 
 report: percentage-iOS percentage-macOS
 	@if [[ -n "$$GITHUB_ENV" ]]; then \
-          echo "PERCENTAGE=$$(< percentage_macOS.txt)" >> $$GITHUB_ENV; \
+          echo "PERCENTAGE=$$(< coverage/percentage_macOS.txt)" >> $$GITHUB_ENV; \
 	fi
 
 percentage-iOS: coverage-iOS
-	awk '/ DSPHeaders / { print $$4 }' coverage_iOS.txt > percentage_iOS.txt
+	awk '/ DSPHeaders / { print $$4 }' coverage/coverage_iOS.txt > coverage/percentage_iOS.txt
 	echo "iOS Coverage Pct:"
-	cat percentage_iOS.txt
+	cat coverage/percentage_iOS.txt
 
 percentage-macOS: coverage-macOS
-	awk '/ DSPHeaders / { print $$4 }' coverage_macOS.txt > percentage_macOS.txt
+	awk '/ DSPHeaders / { print $$4 }' coverage/coverage_macOS.txt > coverage/percentage_macOS.txt
 	echo "macOS Coverage Pct:"
-	cat percentage_macOS.txt
+	cat coverage/percentage_macOS.txt
 
 coverage-iOS: test-iOS
-	$(XCCOV) $(PWD)/.DerivedData-iOS/Logs/Test/*.xcresult > coverage_iOS.txt
+	-mkdir coverage
+	cp -r $(PWD)/.DerivedData-iOS/Logs/Test/*.xcresult coverage/iOS.xcresult
+	$(XCCOV) $(PWD)/.DerivedData-iOS/Logs/Test/*.xcresult > coverage/coverage_iOS.txt
 	echo "iOS Coverage:"
-	cat coverage_iOS.txt
+	cat coverage/coverage_iOS.txt
 
 coverage-macOS: test-macOS
-	$(XCCOV) $(PWD)/.DerivedData-macOS/Logs/Test/*.xcresult > coverage_macOS.txt
+	-mkdir coverage
+	cp -r $(PWD)/.DerivedData-macOS/Logs/Test/*.xcresult coverage/macOS.xcresult
+	$(XCCOV) $(PWD)/.DerivedData-macOS/Logs/Test/*.xcresult > coverage/coverage_macOS.txt
 	echo "macOS Coverage:"
-	cat coverage_macOS.txt
+	cat coverage/coverage_macOS.txt
 
 test-iOS: clean
 	rm -rf "$(PWD)/.DerivedData-iOS"
@@ -61,4 +65,4 @@ test-macOS:
 .PHONY: report test-iOS test-macOS coverage-iOS coverage-macOS coverage-iOS percentage-macOS percentage-iOS
 
 clean:
-	-rm -rf $(PWD)/.DerivedData-* "$(WORKSPACE)" coverage*.txt percentage*.txt
+	-rm -rf $(PWD)/.DerivedData-* "$(WORKSPACE)" coverage
