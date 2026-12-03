@@ -37,8 +37,11 @@ struct MockEffect : public EventProcessor<MockEffect>
   }
 
   void doRendering(BusBuffers, BusBuffers, AUAudioFrameCount frameCount) {
-    paramValues_.push_back(param_.frameValue());
     frameCounts_.push_back(frameCount);
+    AUValue value{0.0};
+    while (frameCount-- > 0)
+      value = param_.frameValue();
+    paramValues_.push_back(value);
   }
 
   bool checkForTreeBasedParameterChanges() { return super::checkForParameterValueChanges(); }
@@ -505,18 +508,12 @@ AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionF
 
   XCTAssertEqual(self.effect->processAndRender(&timestamp, frames, 0, outputData, eventList, mockPullInput), 0);
   XCTAssertEqual(self.effect->paramValues_.back(), 5);
-  XCTAssertEqual(self.effect->rampRemaining(), 1);
+  XCTAssertEqual(self.effect->rampRemaining(), 512);
 
   timestamp.mSampleTime += frames;
   XCTAssertEqual(self.effect->processAndRender(&timestamp, frames, 0, outputData, nullptr, mockPullInput), 0);
   XCTAssertEqual(self.effect->paramValues_.back(), 10);
   XCTAssertFalse(self.effect->param_.isRamping());
-
-  // A partial final block still counts as a render call: 1025 frames needs 3 calls of 512 frames.
-  XCTAssertEqual(MockEffect::rampFramesToRenderCalls(1025, 512), 3);
-  XCTAssertEqual(MockEffect::rampFramesToRenderCalls(512, 512), 1);
-  XCTAssertEqual(MockEffect::rampFramesToRenderCalls(4, 512), 1);
-  XCTAssertEqual(MockEffect::rampFramesToRenderCalls(0, 512), 0);
 }
 
 - (void)testZeroLengthHostRampIsImmediate {
@@ -541,7 +538,6 @@ AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionF
   XCTAssertEqual(self.effect->processAndRender(&timestamp, frames, 0, outputData, eventList, mockPullInput), 0);
   XCTAssertEqual(self.effect->paramValues_.back(), 10);
   XCTAssertEqual(self.effect->rampRemaining(), 0);
-  XCTAssertFalse(self.effect->isRamping());
 }
 
 - (void)testFutureEventDoesNotExceedRenderBlock {
@@ -586,20 +582,25 @@ AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionF
   self.effect->param_.setPending(882.0);
   XCTAssertEqual(self.effect->param_.getPending(), 882.0);
   XCTAssertEqual(self.effect->param_.getImmediate(), 882.0);
-  XCTAssertEqual(self.effect->param_.frameValue(), 0.0);
+  XCTAssertEqual(self.effect->param_.frameValue(Parameters::Base::IncrementKind::HOLD), 0.0);
   XCTAssertTrue(self.effect->param_.canRamp());
 
   XCTAssertEqual(self.effect->rampRemaining(), 0);
   XCTAssertEqual(self.effect->treeBasedRampDuration(), rampDuration);
 
-  auto status = self.effect->processAndRender(&timestamp, frames, 0, outputData, nullptr, mockPullInput);
-  XCTAssertEqual(status, 0);
-  XCTAssertTrue(self.effect->isRamping());
-  XCTAssertEqual(self.effect->frameCounts_.size(), 1);
-  XCTAssertEqual(self.effect->frameCounts_[0], 512);
-  XCTAssertEqual(self.effect->frameCounts_[self.effect->frameCounts_.size() - 1], 512);
-  XCTAssertEqual(self.effect->rampRemaining(), 31);
-  XCTAssertEqualWithAccuracy(self.effect->param_.frameValue(), 27.562500, 1.0e-6);
+  XCTAssertEqual(0, self.effect->processAndRender(&timestamp, 1, 0, outputData, nullptr, mockPullInput));
+  XCTAssertEqual(0, self.effect->processAndRender(&timestamp, 1, 0, outputData, nullptr, mockPullInput));
+  XCTAssertEqual(0, self.effect->processAndRender(&timestamp, 512, 0, outputData, nullptr, mockPullInput));
+
+  XCTAssertEqual(self.effect->frameCounts_.size(), 3);
+  XCTAssertEqual(self.effect->frameCounts_[0], 1);
+  XCTAssertEqual(self.effect->frameCounts_[1], 1);
+  XCTAssertEqual(self.effect->frameCounts_.back(), 512);
+  XCTAssertEqual(self.effect->rampRemaining(), 0);
+  XCTAssertEqual(self.effect->paramValues_.size(), 3);
+  XCTAssertEqualWithAccuracy(self.effect->paramValues_[0], 27, 1.0e-6);
+  XCTAssertEqualWithAccuracy(self.effect->paramValues_[1], 55, 1.0e-6);
+  XCTAssertEqualWithAccuracy(self.effect->paramValues_[2], 882.0, 1.0e-6);
   self.effect->frameCounts_.clear();
 }
 
@@ -645,17 +646,16 @@ AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionF
   self.effect->param_.setPending(123.5);
   XCTAssertEqualWithAccuracy(self.effect->param_.getPending(), 123.5, epsilon);
   XCTAssertEqual(self.effect->param_.getImmediate(), 123.5);
-  XCTAssertFalse(self.effect->isRamping());
-  self.effect->checkForTreeBasedParameterChanges();
-  XCTAssertTrue(self.effect->isRamping());
+  XCTAssertTrue(self.effect->checkForTreeBasedParameterChanges());
+  XCTAssertTrue(self.effect->rampRemaining() > 0);
 }
 
 - (void)testRenderDisableClearsRamping {
   self.effect->param_.setPending(123.5);
   self.effect->checkForTreeBasedParameterChanges();
-  XCTAssertTrue(self.effect->isRamping());
+  XCTAssertTrue(self.effect->rampRemaining() > 0);
   self.effect->deallocateRenderResources();
-  XCTAssertFalse(self.effect->isRamping());
+  XCTAssertFalse(self.effect->rampRemaining() > 0);
 }
 
 struct MockEffectWithRenderingStateChanged : public EventProcessor<MockEffectWithRenderingStateChanged>
@@ -699,17 +699,17 @@ ValidatedKernel<MockEffectWithRenderingStateChanged> _mockEffectWithRenderingSta
   effect->setParameterValue(1, 987);
 
   XCTAssertTrue(effect->checkForTreeBasedParameterChanges());
-  XCTAssertTrue(effect->isRamping());
+  XCTAssertTrue(effect->rampRemaining() > 0);
   XCTAssertEqualWithAccuracy(effect->param1_.frameValue(), 7.715625, 0.00001);
   XCTAssertEqualWithAccuracy(effect->param2_.frameValue(), 61.687500, 0.00001);
 
   effect->checkForTreeBasedParameterChanges();
-  XCTAssertTrue(effect->isRamping());
+  XCTAssertTrue(effect->rampRemaining() > 0);
   XCTAssertEqualWithAccuracy(effect->param1_.frameValue(), 15.431250, 0.00001);
   XCTAssertEqualWithAccuracy(effect->param2_.frameValue(), 123.375000, 0.00001);
 
   effect->deallocateRenderResources();
-  XCTAssertFalse(effect->isRamping());
+  XCTAssertFalse(effect->rampRemaining() > 0);
   XCTAssertEqualWithAccuracy(effect->param1_.frameValue(), 123.45, 0.00001);
   XCTAssertEqualWithAccuracy(effect->param1_.frameValue(), 123.45, 0.00001);
   XCTAssertEqualWithAccuracy(effect->param2_.frameValue(), 987.0, 0.00001);
@@ -906,7 +906,7 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
   }
 }
 
-- (void)renderParameterEvent:(AUValue)value {
+- (void)renderParameterEvent:(AUValue)value frameCount:(AVAudioFrameCount)frameCount {
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:512];
   AUParameterEvent event{};
@@ -917,16 +917,20 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
   AURenderEvent* eventList = reinterpret_cast<AURenderEvent*>(&event);
   eventList->head.eventType = AURenderEventParameter;
   AudioTimeStamp timestamp = AudioTimeStamp();
-  XCTAssertEqual(self.effect->processAndRender(&timestamp, 512, 0, [buffer mutableAudioBufferList], eventList,
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, frameCount, 0, [buffer mutableAudioBufferList], eventList,
                                                nullptr), 0);
 }
 
 - (void)testHostParameterEventIsSmoothedOverTreeBasedRampDuration {
-  // By design, a plain host parameter event ramps over the tree-based duration (16 render calls by default).
   XCTAssertEqual(self.effect->treeBasedRampDuration(), 16);
-  [self renderParameterEvent:16.0];
-  XCTAssertEqual(self.effect->paramValues_.back(), 1);
+  [self renderParameterEvent:16.0 frameCount: 1];
   XCTAssertEqual(self.effect->rampRemaining(), 15);
+  XCTAssertEqual(self.effect->paramValues_.back(), 1);
+  [self renderParameterEvent:16.0 frameCount: 1];
+  XCTAssertEqual(self.effect->paramValues_.back(), 1);
+  [self renderParameterEvent:16.0 frameCount: 6];
+  XCTAssertEqual(self.effect->paramValues_.back(), 7);
+  XCTAssertEqual(self.effect->rampRemaining(), 10);
   XCTAssertTrue(self.effect->param_.isRamping());
 }
 
@@ -937,7 +941,7 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
     AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
     self.effect->setRenderingFormat(1, format, 512, duration);
     AUValue value = 16.0f + duration;
-    [self renderParameterEvent:value];
+    [self renderParameterEvent:value frameCount:512];
     XCTAssertEqual(self.effect->param_.frameValue(), value);
     XCTAssertEqual(self.effect->rampRemaining(), 0);
     XCTAssertFalse(self.effect->param_.isRamping());

@@ -27,14 +27,14 @@ using namespace DSPHeaders;
   AUValue sampleRate{4.0};
   Parameters::Float freq{1, 1.0};
   PhaseIncrement<AUValue> phi{freq, sampleRate};
-  SamplesEqual(phi.value(), 0.25);
+  SamplesEqual(phi.frameValue(), 0.25);
 }
 
 - (void)testInitialZeroFrequency {
   AUValue sampleRate{4.0};
   Parameters::Float freq{1, 0.0};
   PhaseIncrement<AUValue> phi{freq, sampleRate};
-  SamplesEqual(phi.value(), 0.0);
+  SamplesEqual(phi.frameValue(), 0.0);
 }
 
 - (void)testRamping {
@@ -42,14 +42,12 @@ using namespace DSPHeaders;
   Parameters::Float freq{1, 1.0};
 
   PhaseIncrement<AUValue> phi{freq, sampleRate};
-  SamplesEqual(phi.value(), 0.25);
+  SamplesEqual(phi.frameValue(), 0.25);
 
   freq.setImmediate(2.0, 2);
-  SamplesEqual(phi.value(), 0.375);
-  freq.checkForValueChange(2);
-  SamplesEqual(phi.value(), 0.5);
-  freq.checkForValueChange(2);
-  SamplesEqual(phi.value(), 0.5);
+  SamplesEqual(phi.frameValue(), 0.375);
+  SamplesEqual(phi.frameValue(), 0.5);
+  SamplesEqual(phi.frameValue(), 0.5);
 }
 
 @end

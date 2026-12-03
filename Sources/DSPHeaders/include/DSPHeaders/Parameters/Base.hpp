@@ -48,6 +48,11 @@ public:
   bool isRamping() const noexcept { return rampRemaining_ > 0; }
 
   /**
+   @returns the number of ramp increments remaining before the parameter value reaches the ramp target
+   */
+  AUAudioFrameCount rampRemaining() const noexcept { return rampRemaining_; }
+
+  /**
    Set a new value that comes from outside render thread. It will be seen at the start of the next
    render pass.
 
@@ -85,33 +90,37 @@ public:
   AUValue getImmediate() const noexcept { return transformOut_(pendingValue_.load(std::memory_order_relaxed)); }
 
   /**
-   Check if there is a new value to ramp to that was set via `setPending`.
+   Check if there is a new value to ramp to that was set via `setPending` and if so move to it. Only to be done from the render
+   thread.
 
-   @param duration the number of render calls to transition over
+   @param duration the number of frames to transition over to a new value if there is one pending
+   @returns `true` if there was a change in value
    */
   bool checkForValueChange(AUAudioFrameCount duration) noexcept {
     auto pending = pendingValue_.load(std::memory_order_relaxed);
-
-    // A pending value from another thread replaces the active ramp only from the render thread.
-    if (pending != rampTarget_) [[unlikely]] {
-      startRamp(pending, duration);
-      return rampRemaining_ > 0;
-    }
-
-    if (rampRemaining_ > 0) [[unlikely]] {
-      value_ = --rampRemaining_ > 0 ? (value_ + rampDelta_) : rampTarget_;
-      return false;
-    }
-
-    return false;
+    auto changed = pending != rampTarget_;
+    if (changed) startRamp(pending, duration);
+    return changed;
   }
 
-  /**
-   Fetch the current -- possibly ramping -- value.
+  enum struct IncrementKind {
+    HOLD = 0,
+    INCREMENT = 1
+  };
 
+  /**
+   Fetch the next frame value. If ramping is in effect, then the value will be the next one that is closer to the true value of the
+   parameter. Otherwise, it is just the (final) parameter value.
+
+   @param incremented increment the frame value before returning
    @return the current parameter value
    */
-  AUValue frameValue() const noexcept { return value_; }
+  AUValue frameValue(IncrementKind kind = IncrementKind::INCREMENT) noexcept {
+    if (kind == IncrementKind::INCREMENT && rampRemaining_ > 0) [[unlikely]] {
+      value_ = --rampRemaining_ > 0 ? (value_ + rampDelta_) : rampTarget_;
+    }
+    return value_;
+  }
 
 protected:
   /**
@@ -123,8 +132,7 @@ protected:
    @param forward a transformation to apply to incoming values before storing in the parameter
    @param reverse a transformation to apply to a held value before it is returned to a caller
    */
-  Base(AUParameterAddress address, AUValue value, bool canRamp, ValueTransformer forward,
-       ValueTransformer reverse) noexcept :
+  Base(AUParameterAddress address, AUValue value, bool canRamp, ValueTransformer forward, ValueTransformer reverse) noexcept :
   address_{address}, value_{forward(value)}, rampTarget_{value_}, transformIn_{forward}, transformOut_{reverse},
   canRamp_{canRamp} {
     assert(transformIn_ && transformOut_);
@@ -146,29 +154,30 @@ private:
       duration = 1;
       rampDelta_ = rampTarget_ - value_;
     }
-    rampRemaining_ = duration - 1;
-    value_ += rampDelta_;
+
+    rampRemaining_ = duration;
   }
 
   /// The address of the parameter.
   AUParameterAddress address_;
 
-  /// The value of the parameter, regardless of any ramping that may be taking place. This should only be manipulated
-  /// by the rendering thread or when there is no rendering being done.
+  /// The current value of the parameter which may be updated by a ramp, so it may not reflect the true value of the parameter.
+  /// That is always `rampTarget_`, even for parameters that do not support ramping.
   AUValue value_;
 
-  /// The destination for the active ramp. This should only be manipulated by the rendering thread.
+  /// The destination for the active ramp. This is the ultimate value of the parameter. This should only be manipulated by the
+  /// rendering thread.
   AUValue rampTarget_;
 
-  /// The change to apply to the parameter at each render call while ramping. This should only be manipulated
-  /// by the rendering thread or when there is no rendering being done.
+  /// The change to apply to the parameter at each render call while ramping. This should only be manipulated by the rendering
+  /// thread or when there is no rendering being done.
   AUValue rampDelta_{0.0};
 
-  /// The number of render calls left while ramping the parameter to a new value. This should only be manipulated by
-  /// the rendering thread or when there is no rendering being done.
+  /// The number of frames left while ramping the parameter to a new value. This should only be manipulated by the rendering thread
+  /// or when there is no rendering being done.
   AUAudioFrameCount rampRemaining_{0};
 
-  /// The value to apply in the next render pass.
+  /// The value to apply in the next render pass if != rampTarget_.
   std::atomic<AUValue> pendingValue_;
 
   /// How to transform external values to internal representation used by the kernel.

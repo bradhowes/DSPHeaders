@@ -353,15 +353,15 @@ using namespace DSPHeaders;
   osc.increment();
   SamplesEqual(osc.value(), -0.471397);
   osc.increment();
-  SamplesEqual(osc.value(), -0.831470);
+  SamplesEqual(osc.value(), -0.881921);
   osc.increment();
-  SamplesEqual(osc.value(), -0.995185);
+  SamplesEqual(osc.value(), -0.980785);
   osc.increment();
-  SamplesEqual(osc.value(), -0.923880);
+  SamplesEqual(osc.value(), -0.555570);
   osc.increment();
-  SamplesEqual(osc.value(), -0.634393);
+  SamplesEqual(osc.value(), 0.195090);
   osc.increment();
-  SamplesEqual(osc.value(), -0.195090);
+  SamplesEqual(osc.value(), 0.831470);
 }
 
 

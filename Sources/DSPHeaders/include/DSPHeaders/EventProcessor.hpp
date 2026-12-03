@@ -48,16 +48,8 @@ namespace DSPHeaders {
  - doMIDIEvent [optional] -- process MIDI v1 message
  - doRenderingStateChanged [optional] -- notification that the rendering state has changed
 
- Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per render call, not per
- frame, and only for parameters that can ramp:
-
- - changes from the parameter tree (UI) ramp over `treeBasedRampDuration` render calls
- - `AURenderEventParameter` events from the host also ramp over `treeBasedRampDuration` render calls, even though
-   Apple defines them as immediate changes. This deliberate smoothing avoids zipper noise from stepped automation,
-   at the cost of the new value being reached up to `treeBasedRampDuration` render calls after the event's sample time.
-   Pass a `treeBasedRampDuration` of 0 or 1 to `setRenderingFormat` to apply them (and UI changes) immediately.
- - `AURenderEventParameterRamp` events ramp over the host's requested duration, converted from frames to render calls
-   with `rampFramesToRenderCalls`
+ Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is the up to the
+ implementation's doRender method to invoke `nextFrameValue` to advance a ramp.
 
  Note that an incompletely specified `KernelType` results in a _runtime_ error. One can also use the `ValidatedKernel` struct
  below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently
@@ -91,6 +83,12 @@ public:
     static_assert(IsViableKernelType<KernelType>, "KernelType must satisfy IsViableKernelType");
   }
 
+  // Due to internal state, disable copies and moves.
+  EventProcessor(const EventProcessor&) = delete;
+  EventProcessor(EventProcessor&&) = delete;
+  EventProcessor& operator =(const EventProcessor&) = delete;
+  EventProcessor& operator =(EventProcessor&&) = delete;
+
   /// The duration of the crossfade between processed and unprocessed samples when the bypass setting changes while
   /// rendering. Switching instantly would cause an audible click.
   static constexpr double bypassFadeSeconds = 0.01;
@@ -109,8 +107,14 @@ public:
   /// @returns true if actively rendering samples
   inline bool isRendering() const noexcept { return rendering_.load(std::memory_order_relaxed); }
 
-  /// @returns true if actively ramping one or more parameters
-  inline bool isRamping() const noexcept { return rampRemaining_ > 0; }
+  /// @returns the largest ramp in effect for all of the parameters
+  inline AVAudioFrameCount rampRemaining() const noexcept {
+    return parameterList_.empty() ? 0 : std::max_element(parameterList_.begin(),
+                                                         parameterList_.end(),
+                                                         [](auto a, auto b) -> bool {
+      return a.get().rampRemaining() > b.get().rampRemaining();
+    })->get().rampRemaining();
+  }
 
   /**
    Update kernel and buffers to support the given format.
@@ -273,9 +277,6 @@ public:
       inputFacet_.unlink();
     }
 
-    // Apply any paramter changes posted by the UI.
-    checkForParameterValueChanges();
-
     render(outputBusNumber, timestamp, frameCount, realtimeEventListHead);
 
     return noErr;
@@ -283,23 +284,6 @@ public:
 
   /// @returns the ramp duration to use for UI changes
   AUAudioFrameCount treeBasedRampDuration() const noexcept { return treeBasedRampDuration_; }
-
-  /**
-   Convert a host ramp duration, which is in sample frames, into the number of render calls to ramp over. Parameter
-   ramps advance once per render call, so a ramp lasts as many calls as it takes to cover its frames, rounded up.
-
-   @param rampFrames the ramp duration in sample frames
-   @param blockFrames the number of frames in the current render call
-   @returns the ramp duration in render calls, or 0 for an immediate change
-   */
-  static constexpr AUAudioFrameCount rampFramesToRenderCalls(AUAudioFrameCount rampFrames,
-      AUAudioFrameCount blockFrames) noexcept {
-    assert(blockFrames > 0);
-    return rampFrames == 0 ? 0 : 1 + (rampFrames - 1) / blockFrames;
-  }
-
-  /// @returns the max number of render calls remaining in any parameter ramping.
-  AUAudioFrameCount rampRemaining() const noexcept { return rampRemaining_; }
 
 protected:
   /**
@@ -356,13 +340,6 @@ protected:
     for (Parameters::Base& param : parameterList_) {
       changed |= param.checkForValueChange(treeBasedRampDuration_);
     }
-
-    if (changed) {
-      rampRemaining_ = std::max(treeBasedRampDuration_ - 1, rampRemaining_);
-    } else if (rampRemaining_ > 0) {
-      rampRemaining_ -= 1;
-    }
-
     return changed;
   }
 
@@ -410,9 +387,12 @@ private:
     auto now = AUEventSampleTime(timestamp->mSampleTime);
     auto framesRemaining = frameCount;
 
-    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events.
-    // Additional busses are supported, but only first one will process the MIDI and AUParameter events.
+    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events (including those from an
+    // AUv3 component's UI). Additional busses are supported, but only first one will process the MIDI and AUParameter events.
     if (outputBusNumber == 0) {
+      // Apply any parameter changes posted by the UI.
+      checkForParameterValueChanges();
+
       ++renderCounter_;
 
       while (framesRemaining > 0 && events != nullptr) [[unlikely]] {
@@ -550,47 +530,46 @@ private:
   }
 
   AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event,
-      AUAudioFrameCount blockFrames) noexcept {
+                                                    AUAudioFrameCount blockFrames) noexcept {
     if constexpr (renderLoggingEnabled) { os_log_info(log_, "%lu processingEventsUntil BEGIN - %p", renderCounter_, event); }
     while (event != nullptr && event->head.eventSampleTime <= now) {
       switch (event->head.eventType) {
-      case AURenderEventParameter:
-        if constexpr (renderLoggingEnabled) {
-          os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
-                      event->parameter.value);
-        }
-        // Deliberately smoothed over the tree-based ramp duration instead of applied immediately. See the class
-        // documentation.
-        processEventParameterChange(event->parameter, treeBasedRampDuration_);
-        break;
+        case AURenderEventParameter:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
+                        event->parameter.value);
+          }
+          // Deliberately smoothed over the tree-based ramp duration instead of applied immediately. See the class
+          // documentation.
+          processEventParameterChange(event->parameter, treeBasedRampDuration_);
+          break;
 
-      case AURenderEventParameterRamp:
-        if constexpr (renderLoggingEnabled) {
-          os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
-                      event->parameter.value, event->parameter.rampDurationSampleFrames);
-        }
-        processEventParameterChange(event->parameter,
-                                    rampFramesToRenderCalls(event->parameter.rampDurationSampleFrames, blockFrames));
-        break;
+        case AURenderEventParameterRamp:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
+                        event->parameter.value, event->parameter.rampDurationSampleFrames);
+          }
+          processEventParameterChange(event->parameter, event->parameter.rampDurationSampleFrames);
+          break;
 
-      case AURenderEventMIDI:
-      case AURenderEventMIDISysEx:
-        if constexpr (renderLoggingEnabled) {
-          os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
-                      event->head.eventSampleTime);
-        }
-        if constexpr (HasMIDIEventV1<KernelType>) {
-          derived_.doMIDIEvent(event->MIDI);
-        }
-        break;
+        case AURenderEventMIDI:
+        case AURenderEventMIDISysEx:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
+                        event->head.eventSampleTime);
+          }
+          if constexpr (HasMIDIEventV1<KernelType>) {
+            derived_.doMIDIEvent(event->MIDI);
+          }
+          break;
 
-      case AURenderEventMIDIEventList:
-        if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
-        // TODO: handle MIDI v2 packets
-        break;
+        case AURenderEventMIDIEventList:
+          if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
+          // TODO: handle MIDI v2 packets
+          break;
 
-      default:
-        break;
+        default:
+          break;
       }
       event = event->head.next;
     }

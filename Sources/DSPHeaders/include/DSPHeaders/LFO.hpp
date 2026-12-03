@@ -111,7 +111,7 @@ public:
    Increment the oscillator to the next value.
    */
   void increment() noexcept {
-    phase_ = wrappedModuloCounter(phase_ + phaseIncrement_.value());
+    phase_ = wrappedModuloCounter(phase_ + phaseIncrement_.frameValue());
   }
 
   /// @returns the current waveform in effect for the LFO

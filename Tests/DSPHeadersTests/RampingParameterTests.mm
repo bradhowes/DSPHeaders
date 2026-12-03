@@ -107,17 +107,17 @@ using namespace DSPHeaders::Parameters;
   AUAudioFrameCount rampDuration{4};
   param.setImmediate(1.0, rampDuration);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.5);
+  XCTAssertEqual(param.frameValue(), 0.25);
 
   param.setPending(0.0);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.375);
+  XCTAssertEqual(param.frameValue(), 0.1875);
   XCTAssertTrue(param.isRamping());
 
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.25);
-  param.checkForValueChange(rampDuration);
   XCTAssertEqual(param.frameValue(), 0.125);
+  param.checkForValueChange(rampDuration);
+  XCTAssertEqual(param.frameValue(), 0.0625);
   param.checkForValueChange(rampDuration);
   XCTAssertEqual(param.frameValue(), 0.0);
   XCTAssertFalse(param.isRamping());
