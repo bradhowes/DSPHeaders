@@ -1,4 +1,4 @@
-# SF2Lib: notes for coding agents
+# DSPHeaders: notes for coding agents
 
 DSPHeaders is a C++ library for audio processing.
 
