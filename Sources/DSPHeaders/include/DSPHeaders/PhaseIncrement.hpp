@@ -43,8 +43,14 @@ public:
   }
 
   /// @returns the current phase increment value
-  ValueType frameValue(Parameters::Base::IncrementKind kind = Parameters::Base::IncrementKind::INCREMENT) noexcept {
-    auto frequency = frequency_.frameValue(kind);
+  ValueType frameValue() noexcept {
+    auto frequency = frequency_.frameValue();
+    return frequency == cachedFrequency_ ? increment_ : updatedIncrement(frequency);
+  }
+
+  /// @returns the current phase increment value
+  ValueType rampingFrameValue() noexcept {
+    auto frequency = frequency_.rampingFrameValue();
     return frequency == cachedFrequency_ ? increment_ : updatedIncrement(frequency);
   }
 

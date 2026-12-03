@@ -45,9 +45,9 @@ using namespace DSPHeaders;
   SamplesEqual(phi.frameValue(), 0.25);
 
   freq.setImmediate(2.0, 2);
-  SamplesEqual(phi.frameValue(), 0.375);
-  SamplesEqual(phi.frameValue(), 0.5);
-  SamplesEqual(phi.frameValue(), 0.5);
+  SamplesEqual(phi.rampingFrameValue(), 0.375);
+  SamplesEqual(phi.rampingFrameValue(), 0.5);
+  SamplesEqual(phi.rampingFrameValue(), 0.5);
 }
 
 @end

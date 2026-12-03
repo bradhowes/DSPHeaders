@@ -108,12 +108,10 @@ public:
   inline bool isRendering() const noexcept { return rendering_.load(std::memory_order_relaxed); }
 
   /// @returns the largest ramp in effect for all of the parameters
-  inline AVAudioFrameCount rampRemaining() const noexcept {
-    return parameterList_.empty() ? 0 : std::max_element(parameterList_.begin(),
-                                                         parameterList_.end(),
-                                                         [](auto a, auto b) -> bool {
-      return a.get().rampRemaining() > b.get().rampRemaining();
-    })->get().rampRemaining();
+  inline AUAudioFrameCount rampRemaining() const noexcept {
+    AUAudioFrameCount longest = 0;
+    for (Parameters::Base& param : parameterList_) { longest = std::max(longest, param.rampRemaining()); }
+    return longest;
   }
 
   /**
@@ -122,15 +120,15 @@ public:
    @param busCount the number of busses being used in the audio processing flow. For multi-bus outputs, only the first
    one will see MIDI and parameter value changes (see `render` below).
    @param format the sample format to expect
-   @param maxFramesToRender the maximum number of frames to expect on input
-   @param treeBasedRampDuration the number of render calls to ramp a parameter value change made outside the render
-   thread or delivered by the host as an `AURenderEventParameter` event. Ramps advance once per render call, not per
-   frame. A value of 0 or 1 applies those changes immediately.
+   @param maxFramesToRender the maximum number of frames to expect in a render request
+   @param treeBasedRampDuration duration in seconds to ramp a parameter value change made outside the render
+   thread or delivered by the host as an `AURenderEventParameter` event. Ramps advance once per frame. A value of 0
+   or 1 applies those changes immediately.
    */
   void setRenderingFormat(NSInteger busCount, AVAudioFormat* _Nonnull format, AUAudioFrameCount maxFramesToRender,
-                          AUAudioFrameCount treeBasedRampDuration = 16) noexcept {
+                          AUValue treeBasedRampDuration = 0.016) noexcept {
     sampleRate_ = format.sampleRate;
-    treeBasedRampDuration_ = treeBasedRampDuration;
+    treeBasedRampDuration_ = AUAudioFrameCount(std::ceil(treeBasedRampDuration * sampleRate_));
     renderCounter_ = 0;
 
     auto channelCount{format.channelCount};
@@ -377,7 +375,6 @@ private:
 
   void renderingStateChanged() noexcept {
     for (Parameters::Base& param : parameterList_) { param.stopRamping(); }
-    rampRemaining_ = 0;
     if constexpr (HasRenderingStateChangedT<KernelType>) { derived_.doRenderingStateChanged(isRendering()); }
   }
 
@@ -521,12 +518,10 @@ private:
    Apply a parameter change from a render event.
 
    @param event the parameter event to apply
-   @param duration the number of render calls to ramp over (0 or 1 for an immediate change)
+   @param duration the number of frames to ramp over (0 or 1 for an immediate change)
    */
   void processEventParameterChange(const AUParameterEvent& event, AUAudioFrameCount duration) noexcept {
-    if (setImmediateParameterValue(event.parameterAddress, event.value, duration) && duration > 0) {
-      rampRemaining_ = std::max(duration - 1, rampRemaining_);
-    }
+    setImmediateParameterValue(event.parameterAddress, event.value, duration);
   }
 
   AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event,
@@ -539,8 +534,6 @@ private:
             os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
                         event->parameter.value);
           }
-          // Deliberately smoothed over the tree-based ramp duration instead of applied immediately. See the class
-          // documentation.
           processEventParameterChange(event->parameter, treeBasedRampDuration_);
           break;
 
@@ -583,7 +576,6 @@ private:
   std::vector<BusBufferFacet> internalOutputFacets_{};
   BusBufferFacet inputFacet_{};
   AUAudioFrameCount treeBasedRampDuration_{0};
-  AUAudioFrameCount rampRemaining_{0};
 
   std::atomic<bool> bypassed_{false};
   std::atomic<bool> rendering_{false};

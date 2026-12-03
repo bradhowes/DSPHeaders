@@ -27,8 +27,10 @@ class Base {
 public:
   using ValueTransformer = AUValue (*)(AUValue);
 
+  /// @returns unique address of this parameter
   AUParameterAddress address() const noexcept { return address_; }
 
+  /// @returns true if parameter supports ramping
   bool canRamp() const noexcept { return canRamp_; }
 
   /**
@@ -74,7 +76,7 @@ public:
    Since we are in the render thread, we can safely set the ramping now.
 
    @param value the new value to use
-   @param duration the number of render calls to transition over
+   @param duration the number of frames to transition over
    */
   void setImmediate(AUValue value, AUAudioFrameCount duration) noexcept {
     value = transformIn_(value);
@@ -103,20 +105,21 @@ public:
     return changed;
   }
 
-  enum struct IncrementKind {
-    HOLD = 0,
-    INCREMENT = 1
-  };
+  /**
+   @return the current parameter value. This may not be the last set value if ramping is in effect.
+   */
+  AUValue frameValue() const noexcept {
+    return value_;
+  }
 
   /**
-   Fetch the next frame value. If ramping is in effect, then the value will be the next one that is closer to the true value of the
-   parameter. Otherwise, it is just the (final) parameter value.
+   Fetch the current frame value. If ramping is in effect, then the value will be the next one that is closer to the true value of
+   the parameter. Otherwise, it is just the (final) parameter value.
 
-   @param incremented increment the frame value before returning
-   @return the current parameter value
+   @return the next parameter value if ramping or else the last set value.
    */
-  AUValue frameValue(IncrementKind kind = IncrementKind::INCREMENT) noexcept {
-    if (kind == IncrementKind::INCREMENT && rampRemaining_ > 0) [[unlikely]] {
+  AUValue rampingFrameValue() noexcept {
+    if (rampRemaining_ > 0) [[unlikely]] {
       value_ = --rampRemaining_ > 0 ? (value_ + rampDelta_) : rampTarget_;
     }
     return value_;
@@ -128,7 +131,7 @@ protected:
 
    @param address the AUParameterAddress for the parameter
    @param value the starting value for the parameter
-   @param canRamp if `true` then a parameter change will happen over some number of render calls
+   @param canRamp if `true` then a parameter change will happen over some number of frames
    @param forward a transformation to apply to incoming values before storing in the parameter
    @param reverse a transformation to apply to a held value before it is returned to a caller
    */
@@ -142,20 +145,14 @@ protected:
 private:
   void startRamp(AUValue pendingValue, AUAudioFrameCount duration) noexcept {
     rampTarget_ = pendingValue;
-    if (rampTarget_ == value_) {
-      rampRemaining_ = 0;
+    if (!canRamp_ || duration <= 1) {
+      value_ = rampTarget_;
       rampDelta_ = 0.0;
-      return;
-    }
-
-    if (canRamp_ && duration > 1) {
-      rampDelta_ = (rampTarget_ - value_) / AUValue(duration);
+      rampRemaining_ = 0;
     } else {
-      duration = 1;
-      rampDelta_ = rampTarget_ - value_;
+      rampDelta_ = (rampTarget_ - value_) / AUValue(duration);
+      rampRemaining_ = duration;
     }
-
-    rampRemaining_ = duration;
   }
 
   /// The address of the parameter.
@@ -169,7 +166,7 @@ private:
   /// rendering thread.
   AUValue rampTarget_;
 
-  /// The change to apply to the parameter at each render call while ramping. This should only be manipulated by the rendering
+  /// The change to apply to the parameter in `rampingFrameValue`. This should only be manipulated by the rendering
   /// thread or when there is no rendering being done.
   AUValue rampDelta_{0.0};
 

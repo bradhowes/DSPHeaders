@@ -36,16 +36,16 @@ using namespace DSPHeaders::Parameters;
   AUAudioFrameCount rampDuration{4};
   param.setImmediate(1.0, rampDuration);
   XCTAssertEqual(param.getImmediate(), 1.0);
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
   param.checkForValueChange(rampDuration);
   XCTAssertEqual(param.getImmediate(), 1.0);
-  XCTAssertEqual(param.frameValue(), 0.5);
+  XCTAssertEqual(param.rampingFrameValue(), 0.5);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.75);
+  XCTAssertEqual(param.rampingFrameValue(), 0.75);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 1.0);
+  XCTAssertEqual(param.rampingFrameValue(), 1.0);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 1.0);
+  XCTAssertEqual(param.rampingFrameValue(), 1.0);
   XCTAssertEqual(param.getImmediate(), 1.0);
 }
 
@@ -53,17 +53,17 @@ using namespace DSPHeaders::Parameters;
   auto param = Float(3);
   AUAudioFrameCount rampDuration{4};
   param.setImmediate(1.0, rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.50);
+  XCTAssertEqual(param.rampingFrameValue(), 0.50);
   param.setImmediate(0.0, 4);
-  XCTAssertEqual(param.frameValue(), 0.375);
+  XCTAssertEqual(param.rampingFrameValue(), 0.375);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.250);
+  XCTAssertEqual(param.rampingFrameValue(), 0.250);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.125);
+  XCTAssertEqual(param.rampingFrameValue(), 0.125);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.000);
+  XCTAssertEqual(param.rampingFrameValue(), 0.000);
   XCTAssertEqual(param.getImmediate(), 0.0);
 }
 
@@ -72,7 +72,7 @@ using namespace DSPHeaders::Parameters;
   AUAudioFrameCount rampDuration{4};
   param.setImmediate(1.0, rampDuration);
   XCTAssertEqual(param.getImmediate(), 1.0);
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
   XCTAssertEqual(param.getImmediate(), 1.0);
   param.stopRamping();
   XCTAssertEqual(param.frameValue(), 1.0);
@@ -89,16 +89,16 @@ using namespace DSPHeaders::Parameters;
   param.checkForValueChange(rampDuration);
   XCTAssertEqualWithAccuracy(param.getImmediate(), 124.0, epsilon);
   XCTAssertEqualWithAccuracy(param.getPending(), 124.0, epsilon);
-  XCTAssertEqualWithAccuracy(param.frameValue(), 31.0, epsilon);
+  XCTAssertEqualWithAccuracy(param.rampingFrameValue(), 31.0, epsilon);
   XCTAssertTrue(param.isRamping());
   param.checkForValueChange(rampDuration);
-  XCTAssertEqualWithAccuracy(param.frameValue(), 62.0, epsilon);
+  XCTAssertEqualWithAccuracy(param.rampingFrameValue(), 62.0, epsilon);
   XCTAssertTrue(param.isRamping());
   param.checkForValueChange(rampDuration);
-  XCTAssertEqualWithAccuracy(param.frameValue(), 93, epsilon);
+  XCTAssertEqualWithAccuracy(param.rampingFrameValue(), 93, epsilon);
   XCTAssertTrue(param.isRamping());
   param.checkForValueChange(rampDuration);
-  XCTAssertEqualWithAccuracy(param.frameValue(), 124.0, epsilon);
+  XCTAssertEqualWithAccuracy(param.rampingFrameValue(), 124.0, epsilon);
   XCTAssertFalse(param.isRamping());
 }
 
@@ -107,19 +107,19 @@ using namespace DSPHeaders::Parameters;
   AUAudioFrameCount rampDuration{4};
   param.setImmediate(1.0, rampDuration);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
 
   param.setPending(0.0);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.1875);
+  XCTAssertEqual(param.rampingFrameValue(), 0.1875);
   XCTAssertTrue(param.isRamping());
 
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.125);
+  XCTAssertEqual(param.rampingFrameValue(), 0.125);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.0625);
+  XCTAssertEqual(param.rampingFrameValue(), 0.0625);
   param.checkForValueChange(rampDuration);
-  XCTAssertEqual(param.frameValue(), 0.0);
+  XCTAssertEqual(param.rampingFrameValue(), 0.0);
   XCTAssertFalse(param.isRamping());
 }
 

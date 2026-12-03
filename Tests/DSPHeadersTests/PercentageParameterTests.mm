@@ -43,12 +43,12 @@ using namespace DSPHeaders::Parameters;
   XCTAssertEqual(param.getPending(), 25.0);
   XCTAssertEqual(param.getImmediate(), 25.0);
   param.checkForValueChange(2);
-  XCTAssertEqual(param.frameValue(), 0.375);
+  XCTAssertEqual(param.rampingFrameValue(), 0.375);
 
   XCTAssertFalse(param.checkForValueChange(2));
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
   XCTAssertFalse(param.checkForValueChange(2));
-  XCTAssertEqual(param.frameValue(), 0.25);
+  XCTAssertEqual(param.rampingFrameValue(), 0.25);
 
   param.setImmediate(16, 0);
   XCTAssertEqualWithAccuracy(param.frameValue(), 0.16, epsilon);
@@ -57,7 +57,7 @@ using namespace DSPHeaders::Parameters;
   XCTAssertEqualWithAccuracy(param.frameValue(), 0.19, epsilon);
 
   param.setImmediate(20, 2);
-  XCTAssertEqualWithAccuracy(param.frameValue(), 0.195, epsilon);
+  XCTAssertEqualWithAccuracy(param.rampingFrameValue(), 0.195, epsilon);
 }
 
 @end
