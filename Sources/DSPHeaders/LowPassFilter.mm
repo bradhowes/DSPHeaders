@@ -60,7 +60,8 @@ DSPHeaders::LowPassFilter::calculateParams(double frequency, double resonance, d
 }
 
 void
-DSPHeaders::LowPassFilter::magnitudes(AUValue const* frequencies, size_t count, double inverseNyquist, AUValue* magnitudes) const
+DSPHeaders::LowPassFilter::magnitudes(AUValue const* frequencies, size_t count, double inverseNyquist,
+                                      AUValue* magnitudes) const
 {
   // Without coefficients there is no filtering, so the response is flat at 0 dB.
   if (F_.size() < 5) [[unlikely]] {

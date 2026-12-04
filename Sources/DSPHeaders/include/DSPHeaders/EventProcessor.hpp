@@ -42,7 +42,7 @@ namespace DSPHeaders {
  does not.
  - doSetImmediateParameterValue [optional] -- set a parameter value from within the render loop. The default action is to
  invoke the parameter's setImmediate method.
- - doSetPendingParameterValue [optional] -- set a paramete value from outside render loop (AUParameterTree)
+ - doSetPendingParameterValue [optional] -- set a parameter value from outside render loop (AUParameterTree)
  - doGetImmediateParameterValue [optional] -- read parameter value set by render loop
  - doGetPendingParameterValue [optional] -- read parameter value set outside render loop (AUParameterTree)
  - doMIDIEvent [optional] -- process MIDI v1 messages
@@ -54,8 +54,8 @@ namespace DSPHeaders {
  it can call `interleavedRendering` for the default behavior on the busses it does not handle itself. It must call
  `checkForParameterValueChanges` once per render cycle, or parameter changes from the UI will never be applied.
 
- Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is the up
- to the implementation's `doRender` method to invoke `nextFrameValue` to advance a ramp.
+ Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is up to
+ the implementation's `doRendering` method to invoke the parameter's `rampingFrameValue` method to advance a ramp.
 
  Note that an incompletely specified `KernelType` results in a _runtime_ error. One can also use the `ValidatedKernel` struct
  below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently
@@ -125,7 +125,7 @@ public:
    Update kernel and buffers to support the given format and render parameters.
 
    @param busCount the number of busses being used in the audio processing flow. For multi-bus outputs, only the first
-   one will see MIDI and parameter value changes (see `render` below).
+   one will see MIDI and parameter value changes (see `interleavedRendering` below).
    @param format the sample format to expect
    @param maxFramesToRender the maximum number of frames to expect in a render request
    @param treeBasedRampDuration duration in seconds to ramp a parameter value change made outside the render

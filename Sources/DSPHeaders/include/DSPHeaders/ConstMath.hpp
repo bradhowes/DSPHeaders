@@ -145,7 +145,9 @@ constexpr ValueType mantissa(ValueType x) noexcept {
 
 template <typename ValueType>
 constexpr ValueType sin_cfrac(ValueType x2, int k = 2, int n = 40) {
-  return (n == 0) ? ValueType(k * (k + 1)) - x2 : ValueType(k * (k + 1)) - x2 + ValueType(k * (k + 1)) * x2 / sin_cfrac(x2, k + 2, n - 1);
+  return (n == 0)
+  ? ValueType(k * (k + 1)) - x2
+  : ValueType(k * (k + 1)) - x2 + ValueType(k * (k + 1)) * x2 / sin_cfrac(x2, k + 2, n - 1);
 }
 
 template <typename ValueType>

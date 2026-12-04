@@ -193,7 +193,8 @@ static_assert(!HasDoInterleavedRendering<NonConstInterleaving>);
   event.eventSampleTime = 100;
   auto eventList = reinterpret_cast<AURenderEvent*>(&event);
   eventList->head.eventType = AURenderEventParameter;
-  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, mainOutput.mutableAudioBufferList, eventList, nullptr), noErr);
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, mainOutput.mutableAudioBufferList, eventList, nullptr),
+                 noErr);
 
   // Bus 0 must never write to the host's earlier bus 2 buffer.
   for (UInt32 channel = 0; channel < oldList->mNumberBuffers; ++channel) {
@@ -259,7 +260,8 @@ static_assert(!HasDoInterleavedRendering<NonConstInterleaving>);
   event.eventSampleTime = 100;
   auto eventList = reinterpret_cast<AURenderEvent*>(&event);
   eventList->head.eventType = AURenderEventParameter;
-  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, mainOutput.mutableAudioBufferList, eventList, nullptr), noErr);
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, mainOutput.mutableAudioBufferList, eventList, nullptr),
+                 noErr);
   XCTAssertTrue(instrument.first_.isRamping());
 }
 
@@ -1015,7 +1017,8 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
 }
 
 - (void)testHostParameterEventIsImmediateWithoutTreeBasedRamp {
-  // A tree-based duration of 0 or 1 applies host parameter events immediately.
+  // A tree-based duration of 0 or 1 frames applies host parameter events immediately. At a sample rate of 1 Hz, those are
+  // durations of 0 and 1 seconds.
   for (AUValue duration : {0.0, 1.0}) {
     self.effect->deallocateRenderResources();
     AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:1.0 channels:2];
