@@ -123,4 +123,24 @@ using namespace DSPHeaders::Parameters;
   XCTAssertFalse(param.isRamping());
 }
 
+- (void)testRampToCurrentValueIsNotARamp {
+  auto param = Float(8, 0.5);
+  AUAudioFrameCount rampDuration{4};
+
+  // From the render thread.
+  param.setImmediate(0.5, rampDuration);
+  XCTAssertFalse(param.isRamping());
+  XCTAssertEqual(param.rampRemaining(), 0);
+  XCTAssertEqual(param.frameValue(), 0.5);
+
+  // Start a real ramp, then move to the value reached so far. That stops the ramp where it is.
+  param.setImmediate(1.5, rampDuration);
+  XCTAssertEqual(param.rampingFrameValue(), 0.75);
+  param.setPending(0.75);
+  XCTAssertTrue(param.checkForValueChange(rampDuration));
+  XCTAssertFalse(param.isRamping());
+  XCTAssertEqual(param.rampRemaining(), 0);
+  XCTAssertEqual(param.rampingFrameValue(), 0.75);
+}
+
 @end

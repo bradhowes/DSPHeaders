@@ -101,7 +101,7 @@ public:
   bool checkForValueChange(AUAudioFrameCount duration) noexcept {
     auto pending = pendingValue_.load(std::memory_order_relaxed);
     auto changed = pending != rampTarget_;
-    if (changed) startRamp(pending, duration);
+    if (changed) { startRamp(pending, duration); }
     return changed;
   }
 
@@ -145,7 +145,7 @@ protected:
    @param reverse a transformation to apply to a held value before it is returned to a caller
    */
   Base(AUParameterAddress address, AUValue value, bool canRamp, ValueTransformer forward, ValueTransformer reverse) noexcept :
-  address_{address}, value_{forward(value)}, rampTarget_{value_}, transformIn_{forward}, transformOut_{reverse},
+    address_{address}, value_{forward(value)}, rampTarget_{value_}, transformIn_{forward}, transformOut_{reverse},
   canRamp_{canRamp} {
     assert(transformIn_ && transformOut_);
     pendingValue_.store(value_, std::memory_order_relaxed);
@@ -154,7 +154,7 @@ protected:
 private:
   void startRamp(AUValue pendingValue, AUAudioFrameCount duration) noexcept {
     rampTarget_ = pendingValue;
-    if (!canRamp_ || duration <= 1) {
+    if (!canRamp_ || duration <= 1 || rampTarget_ == value_) {
       value_ = rampTarget_;
       rampDelta_ = 0.0;
       rampRemaining_ = 0;
