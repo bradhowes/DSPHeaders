@@ -648,7 +648,7 @@ AURenderPullInputBlock onesPullInput = ^AUAudioUnitStatus(AudioUnitRenderActionF
   XCTAssertTrue(self.effect->param_.canRamp());
 
   XCTAssertEqual(self.effect->rampRemaining(), 0);
-  XCTAssertEqual(self.effect->treeBasedRampDuration(), 662);
+  XCTAssertEqualWithAccuracy(self.effect->treeBasedRampDuration(), 0.015011, 1.0e-6);
 
   XCTAssertEqual(0, self.effect->processAndRender(&timestamp, 1, 0, outputData, nullptr, mockPullInput));
   XCTAssertEqual(0, self.effect->processAndRender(&timestamp, 1, 0, outputData, nullptr, mockPullInput));
@@ -755,7 +755,7 @@ ValidatedKernel<MockEffectWithRenderingStateChanged> _mockEffectWithRenderingSta
   effect->setRenderingFormat(1, format, maxFrames, 0.016);
 
   XCTAssertTrue(effect->isRendering());
-  XCTAssertEqual(effect->treeBasedRampDuration(), 706);
+  XCTAssertEqualWithAccuracy(effect->treeBasedRampDuration(), 0.016009, 1.0e-6);
 
   effect->setParameterValue(0, 123.45);
   effect->setParameterValue(1, 987);
@@ -984,7 +984,7 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
 }
 
 - (void)testHostParameterEventIsSmoothedOverTreeBasedRampDuration {
-  XCTAssertEqual(self.effect->treeBasedRampDuration(), 706);
+  XCTAssertEqualWithAccuracy(self.effect->treeBasedRampDuration(), 0.016009, 1.0e-6);
   [self renderParameterEvent:16.0 frameCount: 1];
   XCTAssertEqual(self.effect->rampRemaining(), 705);
   XCTAssertEqual(self.effect->paramValues_.back(), 0);

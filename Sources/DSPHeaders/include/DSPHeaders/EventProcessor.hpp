@@ -287,7 +287,7 @@ public:
   }
 
   /// @returns the ramp duration to use for UI changes
-  AUAudioFrameCount treeBasedRampDuration() const noexcept { return treeBasedRampDuration_; }
+  AUValue treeBasedRampDuration() const noexcept { return treeBasedRampDuration_ / sampleRate_; }
 
 protected:
   /**
