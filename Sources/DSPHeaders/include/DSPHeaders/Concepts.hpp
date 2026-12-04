@@ -67,7 +67,7 @@ concept HasGetImmediateParameterValue = requires(T a, AUParameterAddress address
   { a.doGetImmediateParameterValue(address) } -> std::convertible_to<AUValue>;
 };
 
-/// Concept definition for a Kernel class with an optional `doGetImmediateParameterValue` method.
+/// Concept definition for a Kernel class with an optional `doGetPendingParameterValue` method.
 template<typename T>
 concept HasGetPendingParameterValue = requires(T a, AUParameterAddress address)
 {

@@ -310,7 +310,7 @@ protected:
 
    @param params the collection of parameters to register
    */
-  void registerParameters(std::initializer_list<std::reference_wrapper<Parameters::Base>> params) noexcept {
+  void registerParameters(std::initializer_list<std::reference_wrapper<Parameters::Base>> params) {
     for (auto param : params) {
       registerParameter(param);
     }
@@ -407,40 +407,40 @@ protected:
   AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event) noexcept {
     while (event != nullptr && event->head.eventSampleTime <= now) {
       switch (event->head.eventType) {
-        case AURenderEventParameter:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
-                        event->parameter.value);
-          }
-          processEventParameterChange(event->parameter, treeBasedRampDuration_);
-          break;
+      case AURenderEventParameter:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
+                      event->parameter.value);
+        }
+        processEventParameterChange(event->parameter, treeBasedRampDuration_);
+        break;
 
-        case AURenderEventParameterRamp:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
-                        event->parameter.value, event->parameter.rampDurationSampleFrames);
-          }
-          processEventParameterChange(event->parameter, event->parameter.rampDurationSampleFrames);
-          break;
+      case AURenderEventParameterRamp:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
+                      event->parameter.value, event->parameter.rampDurationSampleFrames);
+        }
+        processEventParameterChange(event->parameter, event->parameter.rampDurationSampleFrames);
+        break;
 
-        case AURenderEventMIDI:
-        case AURenderEventMIDISysEx:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
-                        event->head.eventSampleTime);
-          }
-          if constexpr (HasMIDIEventV1<KernelType>) {
-            derived_.doMIDIEvent(event->MIDI);
-          }
-          break;
+      case AURenderEventMIDI:
+      case AURenderEventMIDISysEx:
+        if constexpr (renderLoggingEnabled) {
+          os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
+                      event->head.eventSampleTime);
+        }
+        if constexpr (HasMIDIEventV1<KernelType>) {
+          derived_.doMIDIEvent(event->MIDI);
+        }
+        break;
 
-        case AURenderEventMIDIEventList:
-          if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
-          // TODO: handle MIDI v2 packets
-          break;
+      case AURenderEventMIDIEventList:
+        if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
+        // TODO: handle MIDI v2 packets
+        break;
 
-        default:
-          break;
+      default:
+        break;
       }
       event = event->head.next;
     }
