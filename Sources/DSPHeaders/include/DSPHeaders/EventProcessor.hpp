@@ -20,9 +20,9 @@
 #include "DSPHeaders/Parameters/Base.hpp"
 #include "DSPHeaders/Concepts.hpp"
 
-/// Set to 1 to log event processing on the render thread. Logging there is not real-time safe, so this is meant only
-/// for debugging. Because this header is part of a Clang module, define it as a compiler flag for the whole build
-/// (for example `-DDSPHEADERS_RENDER_LOGGING=1`) rather than with a `#define` before including the header.
+// Set to 1 to log event processing on the render thread. Logging there is not real-time safe, so this is meant only for
+// debugging. Because this header is part of a Clang module, define it as a compiler flag for the whole build (for example
+// `-DDSPHEADERS_RENDER_LOGGING=1`) rather than with a `#define` before including the header.
 #ifndef DSPHEADERS_RENDER_LOGGING
 #define DSPHEADERS_RENDER_LOGGING 0
 #endif
@@ -30,26 +30,30 @@
 namespace DSPHeaders {
 
 /**
- Base template class for DSP kernels that provides common functionality. It uses the "Curiously Recurring Template
- Pattern (CRTP)" to interleave base functionality contained in this class with custom functionality from the derived
- class without the need for virtual dispatching.
+ Base template class for DSP kernels that provides common functionality. It uses the "Curiously Recurring Template Pattern
+ (CRTP)" to interleave base functionality contained in this class with custom functionality from the derived class without the
+ need for virtual dispatching.
 
  It is expected that the template parameter class T defines the following methods which this class will
  invoke at the appropriate times but without any virtual dispatching. The only one that is required is
  the `doRendering` method.
 
- - doRendering -- perform rendering of samples. There are two versions, one that provides the outputBus index and one
- that does not.
- - doSetImmediateParameterValue [optional] -- set a parameter value from within the render loop. The default action
- is to invoke the parameter's setImmediate method.
+ - doRendering -- perform rendering of samples. There are two versions, one that provides the outputBus index and one that
+ does not.
+ - doSetImmediateParameterValue [optional] -- set a parameter value from within the render loop. The default action is to
+ invoke the parameter's setImmediate method.
  - doSetPendingParameterValue [optional] -- set a paramete value from outside render loop (AUParameterTree)
  - doGetImmediateParameterValue [optional] -- read parameter value set by render loop
  - doGetPendingParameterValue [optional] -- read parameter value set outside render loop (AUParameterTree)
- - doMIDIEvent [optional] -- process MIDI v1 message
+ - doMIDIEvent [optional] -- process MIDI v1 messages
  - doRenderingStateChanged [optional] -- notification that the rendering state has changed
+ - doInterleavedRendering [optional] -- interleaves event processing and sample rendering. The default implementation should
+ be fine for audio effects and even instruments with just one output bus. The default implementation handles multiple output
+ busses, but event interleaving is only done on bus 0. Provide a custom `doInterleavedRendering` method to do something
+ different.
 
- Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is the up to the
- implementation's doRender method to invoke `nextFrameValue` to advance a ramp.
+ Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is the up
+ to the implementation's `doRender` method to invoke `nextFrameValue` to advance a ramp.
 
  Note that an incompletely specified `KernelType` results in a _runtime_ error. One can also use the `ValidatedKernel` struct
  below to check that `EventProcessor<KernelType>` is valid at _compile time_, but due to CRTP this is not currently
@@ -89,13 +93,13 @@ public:
   EventProcessor& operator =(const EventProcessor&) = delete;
   EventProcessor& operator =(EventProcessor&&) = delete;
 
-  /// The duration of the crossfade between processed and unprocessed samples when the bypass setting changes while
-  /// rendering. Switching instantly would cause an audible click.
+  /// The duration of the crossfade between processed and unprocessed samples when the bypass setting changes while rendering.
+  /// Switching instantly would cause an audible click.
   static constexpr double bypassFadeSeconds = 0.01;
 
   /**
-   Set the bypass mode. While rendering, the change crossfades over `bypassFadeSeconds` instead of switching
-   instantly. Once fully bypassed, the kernel's rendering routines are not called at all.
+   Set the bypass mode. While rendering, the change crossfades over `bypassFadeSeconds` instead of switching instantly. Once
+   fully bypassed, the kernel's rendering routines are not called at all.
 
    @param bypass if true disable filter processing and just copy samples from input to output
    */
@@ -107,7 +111,8 @@ public:
   /// @returns true if actively rendering samples
   inline bool isRendering() const noexcept { return rendering_.load(std::memory_order_relaxed); }
 
-  /// @returns the largest ramp in effect for all of the parameters
+  /// @returns the largest ramp in effect for all of the parameters. Kernels might use this information to determine which
+  /// rendering branch to use. It is not currently used by EventProcessor routines.
   inline AUAudioFrameCount rampRemaining() const noexcept {
     AUAudioFrameCount longest = 0;
     for (Parameters::Base& param : parameterList_) { longest = std::max(longest, param.rampRemaining()); }
@@ -115,26 +120,25 @@ public:
   }
 
   /**
-   Update kernel and buffers to support the given format.
+   Update kernel and buffers to support the given format and render parameters.
 
    @param busCount the number of busses being used in the audio processing flow. For multi-bus outputs, only the first
    one will see MIDI and parameter value changes (see `render` below).
    @param format the sample format to expect
    @param maxFramesToRender the maximum number of frames to expect in a render request
    @param treeBasedRampDuration duration in seconds to ramp a parameter value change made outside the render
-   thread or delivered by the host as an `AURenderEventParameter` event. Ramped parameters are defined to advance once per frame.
-   A value of 0 disables ramping.
+   thread or delivered by the host as an `AURenderEventParameter` event. Ramped parameters are defined to advance once per
+   frame. A value of 0 disables ramping.
    */
   void setRenderingFormat(NSInteger busCount, AVAudioFormat* _Nonnull format, AUAudioFrameCount maxFramesToRender,
                           AUValue treeBasedRampDuration = 0.050) noexcept {
     sampleRate_ = format.sampleRate;
     treeBasedRampDuration_ = AUAudioFrameCount(std::ceil(treeBasedRampDuration * sampleRate_));
-
     auto channelCount{format.channelCount};
 
-    // We want an internal buffer for each bus that we can generate output on. This is not strictly required since we
-    // will be rendering one bus at a time, but doing so allows us to process the samples "in-place" and pass the buffer
-    // to the audio unit without having to make a copy for the next element in the signal processing chain.
+    // We want an internal buffer for each bus that we can generate output on. This is not strictly required since we will be
+    // rendering one bus at a time, but doing so allows us to process the samples "in-place" and pass the buffer to the audio
+    // unit without having to make a copy for the next element in the signal processing chain.
     while (outputBusses_.size() < size_t(busCount)) {
       outputBusses_.emplace_back();
       outputFacets_.emplace_back();
@@ -182,8 +186,8 @@ public:
   }
 
   /**
-   Process an AU parameter value change from the parameter tree. This is only called from the KernelBridge class to
-   handle UI component changes.
+   Process an AU parameter value change from the parameter tree. This is only called from the KernelBridge class to handle UI
+   component changes.
 
    @param address the address of the parameter that changed
    @param value the new value for the parameter
@@ -194,8 +198,8 @@ public:
   }
 
   /**
-   Process an AU parameter value request from the parameter tree. This is only called from the KernelBridge class to
-   handle UI component requests for values.
+   Process an AU parameter value request from the parameter tree. This is only called from the KernelBridge class to handle
+   UI component requests for values.
 
    @param address the address of the parameter
    @returns the value for the parameter
@@ -205,10 +209,10 @@ public:
   }
 
   /**
-   Process events and render a given number of frames. Events and rendering are interleaved when necessary so that
-   event times align with samples. There is support for multiple output busses, but currently only the first one will be
-   processed with MIDI, AUParameter, and UI changes. This limitation should not an issue for AUv3 effects, but complex AUv3
-   instruments may need to provider a `doInterleaveRendering` method that follows the `render()` calling signature.
+   Process events and render a given number of frames. Events and rendering are interleaved when necessary so that event
+   times align with samples. There is support for multiple output busses, but currently only the first one will be processed
+   with MIDI, AUParameter, and UI changes. This limitation should not an issue for AUv3 effects, but complex AUv3 instruments
+   may need to provider a `doInterleaveRendering` method that follows the `render()` calling signature.
 
    @param timestamp the timestamp of the first sample or the first event
    @param frameCount the number of frames to process
@@ -222,16 +226,16 @@ public:
   AUAudioUnitStatus processAndRender(const AudioTimeStamp* _Nonnull timestamp, UInt32 frameCount, NSInteger outputBusNumber,
                                      AudioBufferList* _Nonnull output, const AURenderEvent* _Nullable realtimeEventListHead,
                                      AURenderPullInputBlock _Nullable pullInputBlock) noexcept {
-    // Hosts should not render without allocated resources, but some do briefly during setup or teardown. Without this
-    // check, a render before the first `setRenderingFormat` would index an empty `outputBusses_`. A negative bus number
-    // converts to a huge index, so it is rejected here as well.
+    // Hosts should not render without allocated resources, but some do briefly during setup or teardown. Without this check,
+    // a render before the first `setRenderingFormat` would index an empty `outputBusses_`. A negative bus number converts to
+    // a huge index, so it is rejected here as well.
     size_t outputBusIndex = size_t(outputBusNumber);
     if (!isRendering() || outputBusIndex >= outputBusses_.size()) [[unlikely]] {
       return kAudioUnitErr_Uninitialized;
     }
 
-    // Get a buffer to use to read into if there is a `pullInputBlock`. We will also modify it in-place if necessary
-    // use it for an output buffer if necessary.
+    // Get a buffer to use to read into if there is a `pullInputBlock`. We will also modify it in-place if necessary use it
+    // for an output buffer if necessary.
     auto& outputBus{outputBusses_[outputBusIndex]};
     if (frameCount > outputBus.capacity()) [[unlikely]] {
       os_log_error(log_, "processAndRender END - too many frames: %u > %u", frameCount, outputBus.capacity());
@@ -247,15 +251,14 @@ public:
     outputFacets_[outputBusIndex].setFrameCount(frameCount);
 
     if (pullInputBlock != nullptr) {
-      // Pull input samples from upstream. If the output buffer we are given has no storage assigned to it, then we
-      // will use our own and perform in-place rendering of the samples. This is detected and handled in the
-      // `assignBufferList` method.
+      // Pull input samples from upstream. If the output buffer we are given has no storage assigned to it, then we will use
+      // our own and perform in-place rendering of the samples. This is detected and handled in the `assignBufferList` method.
       //
-      // * NOTE: this should only be used for filters, not for instruments.
+      // * NOTE: this should only be available for filters, not for instruments.
       //
       // Both facets now refer to `output`, whose frame count was just set above, and `pullInput` sets it again before
-      // pulling, so there is no need to set it here as well.
-      // This cannot fail once the output facet has accepted the same buffer list, but check anyway.
+      // pulling, so there is no need to set it here as well. This cannot fail once the output facet has accepted the same
+      // buffer list, but check anyway.
       auto status = inputFacet_.assignBufferList(output, outputBus.mutableAudioBufferList());
       if (status != noErr) [[unlikely]] {
         os_log_error(log_, "processAndRender END - invalid input buffer list: %d", status);
@@ -269,8 +272,8 @@ public:
         return status;
       }
     } else {
-      // No upstream input for this render. Drop any link from an earlier render so that the kernel and bypass do not
-      // read that render's buffer list, which the host may have reused or freed.
+      // No upstream input for this render. Drop any link from an earlier render so that the kernel and bypass do not read
+      // that render's buffer list, which the host may have reused or freed.
       inputFacet_.unlink();
     }
 
@@ -346,11 +349,11 @@ protected:
 
   inline void makeFrames(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount,
                          AUAudioFrameCount processed) {
-    // This method may be called multiple times during one `processAndRender` call due to interleaved audio events
-    // such as MIDI messages. We will generate in total `frameCount` + `processedFrameCount` samples, but maybe not in
-    // one shot. As a result, we must adjust buffer pointers by the number of processed samples so far before we
-    // let the kernel render into our buffers. The input buffers must move with them so that the kernel reads the
-    // input samples for the same frames it is rendering.
+    // This method may be called multiple times during one `processAndRender` call due to interleaved audio events such as
+    // MIDI messages. We will generate in total `frameCount` + `processedFrameCount` samples, but maybe not in one shot. As a
+    // result, we must adjust buffer pointers by the number of processed samples so far before we let the kernel render into
+    // our buffers. The input buffers must move with them so that the kernel reads the input samples for the same frames it
+    // is rendering.
     outputFacet.setOffset(processed);
     for (auto& facet : internalOutputFacets_) { facet.setOffset(processed); }
     if (inputFacet_.isLinked()) { inputFacet_.setOffset(processed); }
@@ -414,16 +417,17 @@ private:
     auto now = AUEventSampleTime(timestamp->mSampleTime);
     auto framesRemaining = frameCount;
 
-    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events (including those from an
-    // AUv3 component's UI). Additional busses are supported, but only first one will process the MIDI and AUParameter events.
+    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events (including those from
+    // an AUv3 component's UI). Additional busses are supported, but only first one will process the MIDI and AUParameter
+    // events.
     if (outputBusNumber == 0) {
       // Apply any parameter changes posted by the UI.
       checkForParameterValueChanges();
 
       while (framesRemaining > 0 && events != nullptr) [[unlikely]] {
 
-        // See if there are frames to process before the next event. Here "time" is measured in samples, so we just need
-        // to change type to convert between the two.
+        // See if there are frames to process before the next event. Here "time" is measured in samples, so we just need to
+        // change type to convert between the two.
         auto eventSampleTime = events->head.eventSampleTime;
         auto framesBefore = AUAudioFrameCount(eventSampleTime < now ? 0 : eventSampleTime - now);
 
@@ -445,10 +449,9 @@ private:
   }
 
   /**
-   Write unprocessed samples to the output. If we have input samples from an upstream node, either use the sample
-   buffers directly or copy samples over to the output buffer. Otherwise there is nothing to pass through, so emit
-   silence rather than leaving whatever the output buffer held before. The output pointers are already offset to
-   `processed`.
+   Write unprocessed samples to the output. If we have input samples from an upstream node, either use the sample buffers
+   directly or copy samples over to the output buffer. Otherwise there is nothing to pass through, so emit silence rather
+   than leaving whatever the output buffer held before. The output pointers are already offset to `processed`.
    */
   inline void writeDry(BusBufferFacet& outputFacet, AUAudioFrameCount processed, AUAudioFrameCount frameCount) noexcept {
     if (inputFacet_.isLinked()) {
@@ -468,8 +471,8 @@ private:
   }
 
   /**
-   Blend unprocessed and processed samples, moving `wetMix` toward `target` by `bypassFadeStep_` per frame. A bypass
-   change in the middle of a fade just reverses direction from the current mix, so there is no discontinuity.
+   Blend unprocessed and processed samples, moving `wetMix` toward `target` by `bypassFadeStep_` per frame. A bypass change
+   in the middle of a fade just reverses direction from the current mix, so there is no discontinuity.
 
    @param outputBusNumber the bus being rendered
    @param outputFacet the output buffers, already offset to the frames being rendered
@@ -588,16 +591,15 @@ private:
   /// Registered parameters by address, for lookups from the parameter tree and render events.
   ParameterMap parameters_{};
 
-  /// The same parameters in registration order, for the per-render-block walks. A contiguous vector is cheaper to
-  /// iterate than the hash map. It only grows in `registerParameter`, never on the render thread.
+  /// The same parameters in registration order, for the per-render-block walks. A contiguous vector is cheaper to iterate
+  /// than the hash map. It only grows in `registerParameter`, never on the render thread.
   std::vector<std::reference_wrapper<Parameters::Base>> parameterList_{};
 };
 
 /**
- A semi-hacky way to obtain compile-time errors for a Kernel class that is not configured correctly.
- Ideally this would be part of the `EventProcessor` template but that is not possible due to the use
- of CRTP since the traits defined in `T` require a complete type, but the use of CRTP results
- in an incomplete type until the type is closed.
+ A semi-hacky way to obtain compile-time errors for a Kernel class that is not configured correctly. Ideally this would be
+ part of the `EventProcessor` template but that is not possible due to the use of CRTP since the traits defined in `T`
+ require a complete type, but the use of CRTP results in an incomplete type until the type is closed.
  ```
  ValidatedKernel<MyKernel> _;
  ```
