@@ -50,7 +50,9 @@ namespace DSPHeaders {
  - doInterleavedRendering [optional] -- interleaves event processing and sample rendering. The default implementation should
  be fine for audio effects and even instruments with just one output bus. The default implementation handles multiple output
  busses, but event interleaving is only done on bus 0. Provide a custom `doInterleavedRendering` method to do something
- different.
+ different. It can use the protected `checkForParameterValueChanges`, `processEventsUntil`, and `makeFrames` methods, and
+ it can call `interleavedRendering` for the default behavior on the busses it does not handle itself. It must call
+ `checkForParameterValueChanges` once per render cycle, or parameter changes from the UI will never be applied.
 
  Parameter changes are smoothed by ramping between the old and new values. Ramps advance once per frame/sample. It is the up
  to the implementation's `doRender` method to invoke `nextFrameValue` to advance a ramp.
@@ -211,8 +213,8 @@ public:
   /**
    Process events and render a given number of frames. Events and rendering are interleaved when necessary so that event
    times align with samples. There is support for multiple output busses, but currently only the first one will be processed
-   with MIDI, AUParameter, and UI changes. This limitation should not an issue for AUv3 effects, but complex AUv3 instruments
-   may need to provider a `doInterleaveRendering` method that follows the `render()` calling signature.
+   with MIDI, AUParameter, and UI changes. This limitation should not be an issue for AUv3 effects, but complex AUv3
+   instruments may need to provide a `doInterleavedRendering` method with the same signature as `interleavedRendering`.
 
    @param timestamp the timestamp of the first sample or the first event
    @param frameCount the number of frames to process
@@ -347,13 +349,119 @@ protected:
     return changed;
   }
 
-  inline void makeFrames(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount,
-                         AUAudioFrameCount processed) {
+  /**
+   Default interleaving of event processing and sample rendering, used when the kernel does not provide its own
+   `doInterleavedRendering` method. A custom `doInterleavedRendering` may call this for the busses it does not handle itself.
+
+   For bus 0, applies pending parameter changes from the UI and then renders in segments, processing each render event at
+   its sample time. Other busses are rendered in one segment without event processing.
+
+   @param outputBusNumber the bus to render
+   @param timestamp the timestamp of the first sample
+   @param frameCount the number of frames to render
+   @param events pointer to the first AURenderEvent (may be null)
+   */
+  void interleavedRendering(NSInteger outputBusNumber, AudioTimeStamp const* _Nonnull timestamp, AUAudioFrameCount frameCount,
+                            AURenderEvent const* _Nullable events) noexcept {
+    auto now = AUEventSampleTime(timestamp->mSampleTime);
+    auto framesRemaining = frameCount;
+
+    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events (including those from
+    // an AUv3 component's UI). Additional busses are supported, but only first one will process the MIDI and AUParameter
+    // events.
+    if (outputBusNumber == 0) {
+      // Apply any parameter changes posted by the UI.
+      checkForParameterValueChanges();
+
+      while (framesRemaining > 0 && events != nullptr) [[unlikely]] {
+
+        // See if there are frames to process before the next event. Here "time" is measured in samples, so we just need to
+        // change type to convert between the two.
+        auto eventSampleTime = events->head.eventSampleTime;
+        auto framesBefore = AUAudioFrameCount(eventSampleTime < now ? 0 : eventSampleTime - now);
+
+        if (framesBefore > 0) {
+          auto framesToRender = std::min(framesBefore, framesRemaining);
+          makeFrames(outputBusNumber, framesToRender, frameCount - framesRemaining);
+          framesRemaining -= framesToRender;
+          now += AUEventSampleTime(framesToRender);
+        }
+
+        // Process the events for the current time
+        events = processEventsUntil(now, events);
+      }
+    }
+
+    if (framesRemaining > 0) {
+      makeFrames(outputBusNumber, framesRemaining, frameCount - framesRemaining);
+    }
+  }
+
+  /**
+   Process the render events that are due at or before the given sample time: parameter changes and MIDI v1 messages.
+
+   @param now the current sample time
+   @param event pointer to the first AURenderEvent to process (may be null)
+   @returns pointer to the first event that is not yet due, or null if all were processed
+   */
+  AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event) noexcept {
+    while (event != nullptr && event->head.eventSampleTime <= now) {
+      switch (event->head.eventType) {
+        case AURenderEventParameter:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
+                        event->parameter.value);
+          }
+          processEventParameterChange(event->parameter, treeBasedRampDuration_);
+          break;
+
+        case AURenderEventParameterRamp:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
+                        event->parameter.value, event->parameter.rampDurationSampleFrames);
+          }
+          processEventParameterChange(event->parameter, event->parameter.rampDurationSampleFrames);
+          break;
+
+        case AURenderEventMIDI:
+        case AURenderEventMIDISysEx:
+          if constexpr (renderLoggingEnabled) {
+            os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
+                        event->head.eventSampleTime);
+          }
+          if constexpr (HasMIDIEventV1<KernelType>) {
+            derived_.doMIDIEvent(event->MIDI);
+          }
+          break;
+
+        case AURenderEventMIDIEventList:
+          if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
+          // TODO: handle MIDI v2 packets
+          break;
+
+        default:
+          break;
+      }
+      event = event->head.next;
+    }
+
+    return event;
+  }
+
+  /**
+   Render a segment of the current render call on the given bus, applying the bypass state.
+
+   @param outputBusNumber the bus to render
+   @param frameCount the number of frames to render in this segment
+   @param processed the number of frames already rendered in this render call
+   */
+  inline void makeFrames(NSInteger outputBusNumber, AUAudioFrameCount frameCount, AUAudioFrameCount processed) {
     // This method may be called multiple times during one `processAndRender` call due to interleaved audio events such as
     // MIDI messages. We will generate in total `frameCount` + `processedFrameCount` samples, but maybe not in one shot. As a
     // result, we must adjust buffer pointers by the number of processed samples so far before we let the kernel render into
     // our buffers. The input buffers must move with them so that the kernel reads the input samples for the same frames it
     // is rendering.
+    auto& outputFacet{outputFacets_[size_t(outputBusNumber)]};
     outputFacet.setOffset(processed);
     for (auto& facet : internalOutputFacets_) { facet.setOffset(processed); }
     if (inputFacet_.isLinked()) { inputFacet_.setOffset(processed); }
@@ -409,43 +517,6 @@ private:
   void renderingStateChanged() noexcept {
     for (Parameters::Base& param : parameterList_) { param.stopRamping(); }
     if constexpr (HasRenderingStateChangedT<KernelType>) { derived_.doRenderingStateChanged(isRendering()); }
-  }
-
-  void interleavedRendering(NSInteger outputBusNumber, AudioTimeStamp const* _Nonnull timestamp, AUAudioFrameCount frameCount,
-                            AURenderEvent const* _Nullable events) noexcept {
-    auto& outputFacet{outputFacets_[size_t(outputBusNumber)]};
-    auto now = AUEventSampleTime(timestamp->mSampleTime);
-    auto framesRemaining = frameCount;
-
-    // For the first output bus, we allow for interleaving of MIDI and AUParameter value change events (including those from
-    // an AUv3 component's UI). Additional busses are supported, but only first one will process the MIDI and AUParameter
-    // events.
-    if (outputBusNumber == 0) {
-      // Apply any parameter changes posted by the UI.
-      checkForParameterValueChanges();
-
-      while (framesRemaining > 0 && events != nullptr) [[unlikely]] {
-
-        // See if there are frames to process before the next event. Here "time" is measured in samples, so we just need to
-        // change type to convert between the two.
-        auto eventSampleTime = events->head.eventSampleTime;
-        auto framesBefore = AUAudioFrameCount(eventSampleTime < now ? 0 : eventSampleTime - now);
-
-        if (framesBefore > 0) {
-          auto framesToRender = std::min(framesBefore, framesRemaining);
-          makeFrames(outputBusNumber, outputFacet, framesToRender, frameCount - framesRemaining);
-          framesRemaining -= framesToRender;
-          now += AUEventSampleTime(framesToRender);
-        }
-
-        // Process the events for the current time
-        events = processEventsUntil(now, events, frameCount);
-      }
-    }
-
-    if (framesRemaining > 0) {
-      makeFrames(outputBusNumber, outputFacet, framesRemaining, frameCount - framesRemaining);
-    }
   }
 
   /**
@@ -522,51 +593,6 @@ private:
    */
   void processEventParameterChange(const AUParameterEvent& event, AUAudioFrameCount duration) noexcept {
     setImmediateParameterValue(event.parameterAddress, event.value, duration);
-  }
-
-  AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event,
-                                                    AUAudioFrameCount blockFrames) noexcept {
-    while (event != nullptr && event->head.eventSampleTime <= now) {
-      switch (event->head.eventType) {
-        case AURenderEventParameter:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameter - %llu %f", event->parameter.parameterAddress,
-                        event->parameter.value);
-          }
-          processEventParameterChange(event->parameter, treeBasedRampDuration_);
-          break;
-
-        case AURenderEventParameterRamp:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "AURenderEventParameterRamp - %llu %f %d", event->parameter.parameterAddress,
-                        event->parameter.value, event->parameter.rampDurationSampleFrames);
-          }
-          processEventParameterChange(event->parameter, event->parameter.rampDurationSampleFrames);
-          break;
-
-        case AURenderEventMIDI:
-        case AURenderEventMIDISysEx:
-          if constexpr (renderLoggingEnabled) {
-            os_log_info(log_, "processingEventsUntil - MIDI v1 events %p - now: %lld event: %lld", event, now,
-                        event->head.eventSampleTime);
-          }
-          if constexpr (HasMIDIEventV1<KernelType>) {
-            derived_.doMIDIEvent(event->MIDI);
-          }
-          break;
-
-        case AURenderEventMIDIEventList:
-          if constexpr (renderLoggingEnabled) { os_log_info(log_, "processingEventsUntil - ignoring MIDI v2 events"); }
-          // TODO: handle MIDI v2 packets
-          break;
-
-        default:
-          break;
-      }
-      event = event->head.next;
-    }
-
-    return event;
   }
 
   KernelType& derived_;

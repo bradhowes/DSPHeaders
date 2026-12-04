@@ -102,28 +102,46 @@ struct MultiBusInstrument : public EventProcessor<MultiBusInstrument>
   Parameters::Float first_{1, 0.0, true};
 };
 
-/// A multi-output instrument that writes an effects send while rendering its main bus.
+/// A two-bus instrument with its own interleaving that also processes events and UI changes on bus 1, leaving bus 0 to
+/// the default implementation.
 struct CustomInterleaving : public EventProcessor<CustomInterleaving>
 {
-  using super = EventProcessor<MultiBusInstrument>;
+  using super = EventProcessor<CustomInterleaving>;
 
-  CustomInterleaving() : EventProcessor("custom-interleaving") {
+  CustomInterleaving() : super("custom-interleaving") {
     registerParameter({first_});
   }
 
   void doRendering(NSInteger bus, BusBuffers, BusBuffers, AUAudioFrameCount frameCount) noexcept {
-    renderCalled_ = true;
+    renderedBusses_.push_back(bus);
   }
 
   void doInterleavedRendering(NSInteger bus, AudioTimeStamp const* _Nonnull timestamp,
                               AUAudioFrameCount frameCount, AURenderEvent const* _Nullable events) noexcept {
-    interleavedRenderCalled_ = true;
+    ++interleavedRenderCalls_;
+    if (bus == 0) {
+      super::interleavedRendering(bus, timestamp, frameCount, events);
+      return;
+    }
+
+    // Apply everything due in this render call up front, then render the whole block at once.
+    super::checkForParameterValueChanges();
+    super::processEventsUntil(AUEventSampleTime(timestamp->mSampleTime) + frameCount - 1, events);
+    super::makeFrames(bus, frameCount, 0);
   }
 
   Parameters::Float first_{1, 0.0, true};
-  bool interleavedRenderCalled_{false};
-  bool renderCalled_{false};
+  int interleavedRenderCalls_{0};
+  std::vector<NSInteger> renderedBusses_{};
 };
+
+/// A kernel whose `doInterleavedRendering` takes non-const pointers cannot accept the `const` ones `EventProcessor` passes.
+struct NonConstInterleaving {
+  void doInterleavedRendering(NSInteger, AudioTimeStamp*, AUAudioFrameCount, AURenderEvent*) noexcept {}
+};
+
+static_assert(HasDoInterleavedRendering<CustomInterleaving>);
+static_assert(!HasDoInterleavedRendering<NonConstInterleaving>);
 
 @interface EventProcessorTests : XCTestCase
 @property MockEffect* effect;
@@ -1060,16 +1078,36 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
 
 - (void)testDoInterleavedRendering {
   CustomInterleaving instrument;
-  static_assert(HasDoInterleavedRendering<CustomInterleaving>);
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
-  AUAudioFrameCount maxFrames = 512;
-  instrument.setRenderingFormat(1, format, maxFrames);
+  AUAudioFrameCount frames = 512;
+  instrument.setRenderingFormat(2, format, frames);
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+  AudioTimeStamp timestamp{};
 
-  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:1024];
-  AudioTimeStamp timestamp = AudioTimeStamp();
-  XCTAssertEqual(instrument.processAndRender(&timestamp, maxFrames, 0, [buffer mutableAudioBufferList], nullptr, nullptr), noErr);
-  XCTAssertTrue(instrument.interleavedRenderCalled_);
-  XCTAssertFalse(instrument.renderCalled_);
+  // Bus 0 goes through the default implementation, which still renders through `doRendering`.
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 0, buffer.mutableAudioBufferList, nullptr, nullptr), noErr);
+  XCTAssertEqual(instrument.interleavedRenderCalls_, 1);
+  XCTAssertTrue(instrument.renderedBusses_ == std::vector<NSInteger>{0});
+
+  // A UI change is applied by the custom implementation on bus 1.
+  XCTAssertTrue(instrument.setParameterValue(1, 0.5));
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 1, buffer.mutableAudioBufferList, nullptr, nullptr), noErr);
+  XCTAssertEqual(instrument.interleavedRenderCalls_, 2);
+  XCTAssertTrue((instrument.renderedBusses_ == std::vector<NSInteger>{0, 1}));
+  XCTAssertTrue(instrument.first_.isRamping());
+
+  // So is a host parameter event, which the default implementation would ignore on bus 1.
+  AUParameterEvent event{};
+  event.eventType = AURenderEventParameterRamp;
+  event.eventSampleTime = 100;
+  event.parameterAddress = 1;
+  event.value = 3.0;
+  event.rampDurationSampleFrames = 0;
+  auto eventList = reinterpret_cast<AURenderEvent*>(&event);
+  XCTAssertEqual(instrument.processAndRender(&timestamp, frames, 1, buffer.mutableAudioBufferList, eventList, nullptr),
+                 noErr);
+  XCTAssertEqual(instrument.first_.frameValue(), 3.0);
+  XCTAssertFalse(instrument.first_.isRamping());
 }
 
 @end

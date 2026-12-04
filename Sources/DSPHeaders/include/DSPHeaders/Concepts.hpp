@@ -1,4 +1,4 @@
-// Copyright © 2024-2025 Brad Howes. All rights reserved.
+// Copyright © 2024-2026 Brad Howes. All rights reserved.
 
 #pragma once
 
@@ -90,9 +90,9 @@ concept HasDoRenderingWithOutputBus = requires(T a, BusBuffers bbs)
 
 /// Concept definition for a Kernel class that has a `doInterleavedRendering` method.
 template<typename T>
-concept HasDoInterleavedRendering = requires(T a, BusBuffers bbs)
+concept HasDoInterleavedRendering = requires(T a, const AudioTimeStamp* timestamp, const AURenderEvent* events)
 {
-  { a.doInterleavedRendering(NSInteger(1), (AudioTimeStamp*)(0), AUAudioFrameCount(0), (AURenderEvent*)(0)) } -> std::convertible_to<void>;
+  { a.doInterleavedRendering(NSInteger(1), timestamp, AUAudioFrameCount(0), events) } -> std::convertible_to<void>;
 };
 
 /// Concept definition for a valid Kernel class. Requires a `doRendering` method.
