@@ -106,15 +106,24 @@ public:
   }
 
   /**
-   @return the current parameter value. This may not be the last set value if ramping is in effect.
+   @return the current parameter value. This may not be the last set value if ramping is in effect. Note that it does not perform
+   ramping (it is idempotent).
    */
-  AUValue frameValue() const noexcept {
-    return value_;
-  }
+  AUValue frameValue() const noexcept { return value_; }
 
   /**
    Fetch the current frame value. If ramping is in effect, then the value will be the next one that is closer to the true value of
-   the parameter. Otherwise, it is just the (final) parameter value.
+   the parameter. Otherwise, it is just the (final) parameter value. This is usually what one should use in audio kernels for a
+   smooth transition in value changes.
+
+   However, when dealing with multi-channel busses, care must be taken to ensure that the ramped values apply to all channels
+   simultaneously, and not per-channel. An easy solution is to always iterate over the requested frame count and then iterate over
+   the channels in the bus being rendered.
+
+   Alternatively, one could have a dedicated buffer allocated and resized at `EventProcessor::setRenderingFormat` to hold
+   `maxFramesToRender` values, then in the `doRender` method fill the buffer with values from `rampingFrameValue` and use the
+   buffered values in the sample generation when iterating over each channel. That way the channels have samples generated from the
+   same parameter values.
 
    @return the next parameter value if ramping or else the last set value.
    */
