@@ -81,11 +81,18 @@ concept HasDoRendering = requires(T a, BusBuffers bbs)
   { a.doRendering(bbs, bbs, AUAudioFrameCount(1) ) } -> std::convertible_to<void>;
 };
 
-/// Concept definition for a Kernel class that has the new `doRendering` method *with* the `outputBus` parameter.
+/// Concept definition for a Kernel class that has a `doRendering` method *with* the `outputBus` parameter.
 template<typename T>
 concept HasDoRenderingWithOutputBus = requires(T a, BusBuffers bbs)
 {
   { a.doRendering(NSInteger(1), bbs, bbs, AUAudioFrameCount(1) ) } -> std::convertible_to<void>;
+};
+
+/// Concept definition for a Kernel class that has a `doInterleavedRendering` method.
+template<typename T>
+concept HasDoInterleavedRendering = requires(T a, BusBuffers bbs)
+{
+  { a.doInterleavedRendering(NSInteger(1), (AudioTimeStamp*)(0), AUAudioFrameCount(0), (AURenderEvent*)(0)) } -> std::convertible_to<void>;
 };
 
 /// Concept definition for a valid Kernel class. Requires a `doRendering` method.

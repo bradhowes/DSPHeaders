@@ -122,14 +122,13 @@ public:
    @param format the sample format to expect
    @param maxFramesToRender the maximum number of frames to expect in a render request
    @param treeBasedRampDuration duration in seconds to ramp a parameter value change made outside the render
-   thread or delivered by the host as an `AURenderEventParameter` event. Ramps advance once per frame. A value of 0
-   or 1 applies those changes immediately.
+   thread or delivered by the host as an `AURenderEventParameter` event. Ramped parameters are defined to advance once per frame.
+   A value of 0 disables ramping.
    */
   void setRenderingFormat(NSInteger busCount, AVAudioFormat* _Nonnull format, AUAudioFrameCount maxFramesToRender,
-                          AUValue treeBasedRampDuration = 0.016) noexcept {
+                          AUValue treeBasedRampDuration = 0.050) noexcept {
     sampleRate_ = format.sampleRate;
     treeBasedRampDuration_ = AUAudioFrameCount(std::ceil(treeBasedRampDuration * sampleRate_));
-    renderCounter_ = 0;
 
     auto channelCount{format.channelCount};
 
@@ -207,9 +206,9 @@ public:
 
   /**
    Process events and render a given number of frames. Events and rendering are interleaved when necessary so that
-   event times align with samples. There is support for multiple output busses, but only the first one will be
-   processed with MIDI and AUParameter changes. This is usually not an issue for AUv3 effects. This probably should change
-   and be configurable or driven by type concept like other aspects of the rendering flow are.
+   event times align with samples. There is support for multiple output busses, but currently only the first one will be
+   processed with MIDI, AUParameter, and UI changes. This limitation should not an issue for AUv3 effects, but complex AUv3
+   instruments may need to provider a `doInterleaveRendering` method that follows the `render()` calling signature.
 
    @param timestamp the timestamp of the first sample or the first event
    @param frameCount the number of frames to process
@@ -275,7 +274,11 @@ public:
       inputFacet_.unlink();
     }
 
-    render(outputBusNumber, timestamp, frameCount, realtimeEventListHead);
+    if constexpr(HasDoInterleavedRendering<KernelType>) {
+      derived_.doInterleavedRendering(outputBusNumber, timestamp, frameCount, realtimeEventListHead);
+    } else {
+      interleavedRendering(outputBusNumber, timestamp, frameCount, realtimeEventListHead);
+    }
 
     return noErr;
   }
@@ -341,6 +344,33 @@ protected:
     return changed;
   }
 
+  inline void makeFrames(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount,
+                         AUAudioFrameCount processed) {
+    // This method may be called multiple times during one `processAndRender` call due to interleaved audio events
+    // such as MIDI messages. We will generate in total `frameCount` + `processedFrameCount` samples, but maybe not in
+    // one shot. As a result, we must adjust buffer pointers by the number of processed samples so far before we
+    // let the kernel render into our buffers. The input buffers must move with them so that the kernel reads the
+    // input samples for the same frames it is rendering.
+    outputFacet.setOffset(processed);
+    for (auto& facet : internalOutputFacets_) { facet.setOffset(processed); }
+    if (inputFacet_.isLinked()) { inputFacet_.setOffset(processed); }
+
+    // The amount of processed ("wet") signal in the output: 1.0 when active, 0.0 when bypassed, and in between while
+    // crossfading after a bypass change.
+    auto& wetMix{wetMix_[size_t(outputBusNumber)]};
+    AUValue target = isBypassed() ? 0.0 : 1.0;
+
+    if (wetMix == target) [[likely]] {
+      if (target == 0.0) {
+        writeDry(outputFacet, processed, frameCount);
+      } else {
+        renderWet(outputBusNumber, outputFacet, frameCount);
+      }
+    } else {
+      crossfade(outputBusNumber, outputFacet, frameCount, wetMix, target);
+    }
+  }
+
   os_log_t _Nonnull log_;
 
 private:
@@ -378,8 +408,8 @@ private:
     if constexpr (HasRenderingStateChangedT<KernelType>) { derived_.doRenderingStateChanged(isRendering()); }
   }
 
-  void render(NSInteger outputBusNumber, AudioTimeStamp const* _Nonnull timestamp, AUAudioFrameCount frameCount,
-              AURenderEvent const* _Nullable events) noexcept {
+  void interleavedRendering(NSInteger outputBusNumber, AudioTimeStamp const* _Nonnull timestamp, AUAudioFrameCount frameCount,
+                            AURenderEvent const* _Nullable events) noexcept {
     auto& outputFacet{outputFacets_[size_t(outputBusNumber)]};
     auto now = AUEventSampleTime(timestamp->mSampleTime);
     auto framesRemaining = frameCount;
@@ -390,13 +420,7 @@ private:
       // Apply any parameter changes posted by the UI.
       checkForParameterValueChanges();
 
-      ++renderCounter_;
-
       while (framesRemaining > 0 && events != nullptr) [[unlikely]] {
-        if constexpr (renderLoggingEnabled) {
-          os_log_info(log_, "%lu %ld render now: %lld framesRemaining: %u", renderCounter_, outputBusNumber, now,
-                      framesRemaining);
-        }
 
         // See if there are frames to process before the next event. Here "time" is measured in samples, so we just need
         // to change type to convert between the two.
@@ -417,33 +441,6 @@ private:
 
     if (framesRemaining > 0) {
       makeFrames(outputBusNumber, outputFacet, framesRemaining, frameCount - framesRemaining);
-    }
-  }
-
-  inline void makeFrames(NSInteger outputBusNumber, BusBufferFacet& outputFacet, AUAudioFrameCount frameCount,
-                         AUAudioFrameCount processed) {
-    // This method may be called multiple times during one `processAndRender` call due to interleaved audio events
-    // such as MIDI messages. We will generate in total `frameCount` + `processedFrameCount` samples, but maybe not in
-    // one shot. As a result, we must adjust buffer pointers by the number of processed samples so far before we
-    // let the kernel render into our buffers. The input buffers must move with them so that the kernel reads the
-    // input samples for the same frames it is rendering.
-    outputFacet.setOffset(processed);
-    for (auto& facet : internalOutputFacets_) { facet.setOffset(processed); }
-    if (inputFacet_.isLinked()) { inputFacet_.setOffset(processed); }
-
-    // The amount of processed ("wet") signal in the output: 1.0 when active, 0.0 when bypassed, and in between while
-    // crossfading after a bypass change.
-    auto& wetMix{wetMix_[size_t(outputBusNumber)]};
-    AUValue target = isBypassed() ? 0.0 : 1.0;
-
-    if (wetMix == target) [[likely]] {
-      if (target == 0.0) {
-        writeDry(outputFacet, processed, frameCount);
-      } else {
-        renderWet(outputBusNumber, outputFacet, frameCount);
-      }
-    } else {
-      crossfade(outputBusNumber, outputFacet, frameCount, wetMix, target);
     }
   }
 
@@ -526,7 +523,6 @@ private:
 
   AURenderEvent const *_Nullable processEventsUntil(AUEventSampleTime now, AURenderEvent const *_Nullable event,
                                                     AUAudioFrameCount blockFrames) noexcept {
-    if constexpr (renderLoggingEnabled) { os_log_info(log_, "%lu processingEventsUntil BEGIN - %p", renderCounter_, event); }
     while (event != nullptr && event->head.eventSampleTime <= now) {
       switch (event->head.eventType) {
         case AURenderEventParameter:
@@ -595,7 +591,6 @@ private:
   /// The same parameters in registration order, for the per-render-block walks. A contiguous vector is cheaper to
   /// iterate than the hash map. It only grows in `registerParameter`, never on the render thread.
   std::vector<std::reference_wrapper<Parameters::Base>> parameterList_{};
-  unsigned long int renderCounter_{0};
 };
 
 /**

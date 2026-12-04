@@ -18,6 +18,11 @@ struct MockEffect : public EventProcessor<MockEffect>
     registerParameter(param_);
   }
 
+  void setRenderingFormat(NSInteger busCount, AVAudioFormat* _Nonnull format, AUAudioFrameCount maxFramesToRender,
+                          AUValue treeBasedRampDuration = 0.016) noexcept {
+    super::setRenderingFormat(busCount, format, maxFramesToRender, treeBasedRampDuration);
+  }
+
   bool doSetImmediateParameterValue(AUParameterAddress address, AUValue value, AUAudioFrameCount duration) {
     if (address == 1) param_.setImmediate(value, duration);
     return address == 1;
@@ -95,6 +100,29 @@ struct MultiBusInstrument : public EventProcessor<MultiBusInstrument>
   }
 
   Parameters::Float first_{1, 0.0, true};
+};
+
+/// A multi-output instrument that writes an effects send while rendering its main bus.
+struct CustomInterleaving : public EventProcessor<CustomInterleaving>
+{
+  using super = EventProcessor<MultiBusInstrument>;
+
+  CustomInterleaving() : EventProcessor("custom-interleaving") {
+    registerParameter({first_});
+  }
+
+  void doRendering(NSInteger bus, BusBuffers, BusBuffers, AUAudioFrameCount frameCount) noexcept {
+    renderCalled_ = true;
+  }
+
+  void doInterleavedRendering(NSInteger bus, AudioTimeStamp const* _Nonnull timestamp,
+                              AUAudioFrameCount frameCount, AURenderEvent const* _Nullable events) noexcept {
+    interleavedRenderCalled_ = true;
+  }
+
+  Parameters::Float first_{1, 0.0, true};
+  bool interleavedRenderCalled_{false};
+  bool renderCalled_{false};
 };
 
 @interface EventProcessorTests : XCTestCase
@@ -724,7 +752,7 @@ ValidatedKernel<MockEffectWithRenderingStateChanged> _mockEffectWithRenderingSta
   auto effect = new MockEffectWithRenderingStateChanged();
   AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
   AUAudioFrameCount maxFrames = 512;
-  effect->setRenderingFormat(1, format, maxFrames);
+  effect->setRenderingFormat(1, format, maxFrames, 0.016);
 
   XCTAssertTrue(effect->isRendering());
   XCTAssertEqual(effect->treeBasedRampDuration(), 706);
@@ -1028,6 +1056,20 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
   self.effect->deallocateRenderResources();
   self.effect->deallocateRenderResources();
   XCTAssertFalse(self.effect->isRendering());
+}
+
+- (void)testDoInterleavedRendering {
+  CustomInterleaving instrument;
+  static_assert(HasDoInterleavedRendering<CustomInterleaving>);
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AUAudioFrameCount maxFrames = 512;
+  instrument.setRenderingFormat(1, format, maxFrames);
+
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:1024];
+  AudioTimeStamp timestamp = AudioTimeStamp();
+  XCTAssertEqual(instrument.processAndRender(&timestamp, maxFrames, 0, [buffer mutableAudioBufferList], nullptr, nullptr), noErr);
+  XCTAssertTrue(instrument.interleavedRenderCalled_);
+  XCTAssertFalse(instrument.renderCalled_);
 }
 
 @end
