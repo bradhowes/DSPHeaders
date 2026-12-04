@@ -47,6 +47,8 @@ namespace DSPHeaders {
  - doGetPendingParameterValue [optional] -- read parameter value set outside render loop (AUParameterTree)
  - doMIDIEvent [optional] -- process MIDI v1 messages
  - doRenderingStateChanged [optional] -- notification that the rendering state has changed
+ - doParameterChanged [optional] -- notification on the render thread that a parameter has a new value from the UI or from
+ a host render event (see `checkForParameterValueChanges` and `processEventParameterChange`)
  - doInterleavedRendering [optional] -- interleaves event processing and sample rendering. The default implementation should
  be fine for audio effects and even instruments with just one output bus. The default implementation handles multiple output
  busses, but event interleaving is only done on bus 0. Provide a custom `doInterleavedRendering` method to do something
@@ -337,16 +339,25 @@ protected:
   BusBuffers busBuffers(size_t bus) noexcept { return internalOutputFacets_[bus].busBuffers(); }
 
   /**
-   Visit registered parameters and see if they have a change pending from the AUParameterTree.
+   Visit registered parameters to see if they have a change pending from the AUParameterTree.
+
+   If the kernel defines a `doParameterChanged(AUParameterAddress)` method, it is called with the address of each parameter
+   that changed. The call happens on the render thread before any frames of the render call are rendered, so it must be
+   real-time safe: no allocations, locks, or logging. For a parameter that ramps, the call comes when the ramp starts, so
+   `frameValue` still holds the old value; use the parameter's `targetValue` to obtain the new one.
 
    @returns true if there was a new change
    */
   bool checkForParameterValueChanges() noexcept {
-    auto changed = false;
+    auto anyChanged = false;
     for (Parameters::Base& param : parameterList_) {
-      changed |= param.checkForValueChange(treeBasedRampDuration_);
+      auto changed = param.checkForValueChange(treeBasedRampDuration_);
+      anyChanged |= changed;
+      if constexpr (HasDoParameterChanged<KernelType>) {
+        if (changed) { derived_.doParameterChanged(param.address()); }
+      }
     }
-    return changed;
+    return anyChanged;
   }
 
   /**
@@ -586,13 +597,18 @@ private:
   }
 
   /**
-   Apply a parameter change from a render event.
+   Apply a parameter change from a render event. If the parameter is known and the kernel defines a `doParameterChanged`
+   method, it is called with the parameter's address under the same rules as in `checkForParameterValueChanges`. Unlike
+   there, the call is made for every event a parameter accepts, even one that repeats the current value.
 
    @param event the parameter event to apply
    @param duration the number of frames to ramp over (0 or 1 for an immediate change)
    */
   void processEventParameterChange(const AUParameterEvent& event, AUAudioFrameCount duration) noexcept {
-    setImmediateParameterValue(event.parameterAddress, event.value, duration);
+    auto accepted = setImmediateParameterValue(event.parameterAddress, event.value, duration);
+    if constexpr (HasDoParameterChanged<KernelType>) {
+      if (accepted) { derived_.doParameterChanged(event.parameterAddress); }
+    }
   }
 
   KernelType& derived_;

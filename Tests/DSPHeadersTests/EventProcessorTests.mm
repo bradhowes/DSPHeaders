@@ -41,6 +41,10 @@ struct MockEffect : public EventProcessor<MockEffect>
     return address == 1 ? param_.getPending() : 0.0;
   }
 
+  void doParameterChanged(AUParameterAddress address) {
+    changedAddresses_.push_back(address);
+  }
+
   void doRendering(BusBuffers, BusBuffers, AUAudioFrameCount frameCount) {
     frameCounts_.push_back(frameCount);
     AUValue value{0.0};
@@ -54,6 +58,7 @@ struct MockEffect : public EventProcessor<MockEffect>
   Parameters::Float param_{1, 0.0};
   std::vector<AUAudioFrameCount> paramValues_{};
   std::vector<AUAudioFrameCount> frameCounts_{};
+  std::vector<AUParameterAddress> changedAddresses_{};
 };
 
 // To validate the API of the MockEffect
@@ -72,9 +77,22 @@ struct MultiParameterEffect : public EventProcessor<MultiParameterEffect>
 
   bool checkForTreeBasedParameterChanges() { return super::checkForParameterValueChanges(); }
 
+  /// Records each changed parameter along with its current and target values at the time of the notification.
+  void doParameterChanged(AUParameterAddress address) {
+    auto& param{address == 1 ? first_ : address == 2 ? second_ : third_};
+    changes_.push_back({address, param.frameValue(), param.targetValue()});
+  }
+
+  struct Change {
+    AUParameterAddress address;
+    AUValue frameValue;
+    AUValue targetValue;
+  };
+
   Parameters::Float first_{1, 0.0, false};
   Parameters::Float second_{2, 0.0, false};
   Parameters::Float third_{3, 0.0};
+  std::vector<Change> changes_{};
 };
 
 /// A multi-output instrument that writes an effects send while rendering its main bus.
@@ -1111,6 +1129,62 @@ struct MockInputRecordingEffect : public EventProcessor<MockInputRecordingEffect
                  noErr);
   XCTAssertEqual(instrument.first_.frameValue(), 3.0);
   XCTAssertFalse(instrument.first_.isRamping());
+}
+
+- (void)testDoParameterChanged {
+  XCTAssertTrue(self.effect->changedAddresses_.empty());
+  self.effect->param_.setPending(99.0);
+  XCTAssertTrue(self.effect->changedAddresses_.empty());
+  XCTAssertTrue(self.effect->checkForTreeBasedParameterChanges());
+  XCTAssertEqual(self.effect->changedAddresses_.size(), 1);
+  XCTAssertEqual(self.effect->changedAddresses_[0], 1);
+
+  // Nothing new is pending, so there is no further notification.
+  XCTAssertFalse(self.effect->checkForTreeBasedParameterChanges());
+  XCTAssertEqual(self.effect->changedAddresses_.size(), 1);
+}
+
+- (void)testDoParameterChangedOnlyForChangedParameters {
+  MultiParameterEffect effect;
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  effect.setRenderingFormat(1, format, 512);
+
+  XCTAssertTrue(effect.setParameterValue(3, 5.0));
+  XCTAssertTrue(effect.checkForTreeBasedParameterChanges());
+  XCTAssertEqual(effect.changes_.size(), 1);
+  XCTAssertEqual(effect.changes_[0].address, 3);
+
+  // The third parameter ramps, so at notification time it still holds the old value, and the new one is the target.
+  XCTAssertEqual(effect.changes_[0].frameValue, 0.0);
+  XCTAssertEqual(effect.changes_[0].targetValue, 5.0);
+}
+
+- (void)testDoParameterChangedForRenderEvents {
+  // A plain parameter event.
+  [self renderParameterEvent:16.0 frameCount:1];
+  XCTAssertEqual(self.effect->changedAddresses_.size(), 1);
+  XCTAssertEqual(self.effect->changedAddresses_[0], 1);
+
+  // A ramp event.
+  AVAudioFormat* format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100.0 channels:2];
+  AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:512];
+  AUParameterEvent event{};
+  event.eventType = AURenderEventParameterRamp;
+  event.eventSampleTime = -1;
+  event.parameterAddress = 1;
+  event.value = 32.0;
+  event.rampDurationSampleFrames = 64;
+  AudioTimeStamp timestamp{};
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 1, 0, buffer.mutableAudioBufferList,
+                                               reinterpret_cast<AURenderEvent*>(&event), nullptr), noErr);
+  XCTAssertEqual(self.effect->changedAddresses_.size(), 2);
+  XCTAssertEqual(self.effect->changedAddresses_[1], 1);
+
+  // An event for an unknown parameter is not accepted, so there is no notification.
+  event.parameterAddress = 99;
+  XCTAssertEqual(self.effect->processAndRender(&timestamp, 1, 0, buffer.mutableAudioBufferList,
+                                               reinterpret_cast<AURenderEvent*>(&event), nullptr), noErr);
+  XCTAssertEqual(self.effect->changedAddresses_.size(), 2);
 }
 
 @end

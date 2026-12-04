@@ -74,6 +74,14 @@ concept HasGetPendingParameterValue = requires(T a, AUParameterAddress address)
   { a.doGetPendingParameterValue(address) } -> std::convertible_to<AUValue>;
 };
 
+/// Concept definition for a Kernel class with an optional `doParameterChanged` method that is notified when an AU parameter
+/// changes while rendering.
+template<typename T>
+concept HasDoParameterChanged = requires(T a, AUParameterAddress address)
+{
+  { a.doParameterChanged(address) } -> std::convertible_to<void>;
+};
+
 /// Concept definition for a Kernel class that has the original `doRendering` method without the `outputBus` parameter
 template<typename T>
 concept HasDoRendering = requires(T a, BusBuffers bbs)

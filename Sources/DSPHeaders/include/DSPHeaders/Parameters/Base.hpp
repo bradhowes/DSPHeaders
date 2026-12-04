@@ -111,6 +111,9 @@ public:
    */
   AUValue frameValue() const noexcept { return value_; }
 
+  /// @returns the final or target value after any ramping has taken place.
+  AUValue targetValue() const noexcept { return rampTarget_; }
+
   /**
    Fetch the current frame value. If ramping is in effect, then the value will be the next one that is closer to the true
    value of the parameter. Otherwise, it is just the (final) parameter value. This is usually what one should use in audio
