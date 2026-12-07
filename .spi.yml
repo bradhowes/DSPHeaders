@@ -2,10 +2,10 @@ version: 1
 builder:
   configs:
   - platform: ios
-    scheme: AUv3-Support-iOS
+    scheme: DSPHeaders
   - platform: macos
-    scheme: AUv3-Support-macOS
+    scheme: DSPHeaders
   - platform: macosSpm
-    scheme: AUv3-Support-macOS
+    scheme: DSPHeaders
   - platform: macosXcodeBuild
-    scheme: AUv3-Support-macOS
+    scheme: DSPHeaders
