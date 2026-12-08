@@ -13,8 +13,8 @@ namespace DSPHeaders {
 
 /**
  Implementation of a low-pass filter that uses Apple's Accelerate framework to do the biquad calculations. Suitable for
- multi-channel processing of a sequence of samples. For sample-based filter, use the ``Biquad::Filter`` with a suitable
- transform and use the ``Coefficients::LPF2`` to initialize the filter parameters.
+ multi-channel processing of a sequence of samples. For sample-based filter, use the ``Biquad/Filter`` with a suitable
+ transform and use the ``Biquad/Coefficients/LPF2`` to initialize the filter parameters.
  */
 class LowPassFilter {
 public:

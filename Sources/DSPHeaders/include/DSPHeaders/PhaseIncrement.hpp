@@ -28,6 +28,7 @@ public:
 
    @param frequency the parameter that holds the frequency of the LFO. For each frame of a render, the LFO
    changes
+   @param sampleRate the sample rate of the rendered audio
    */
   PhaseIncrement(Parameters::Float& frequency, ValueType sampleRate) noexcept
   : frequency_{frequency}, sampleRate_{sampleRate} {}

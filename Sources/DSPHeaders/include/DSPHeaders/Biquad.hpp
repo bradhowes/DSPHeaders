@@ -391,9 +391,11 @@ struct CanonicalTranspose : Base<ValueType> {
    Obtain a numeric representation of the internal storage state
 
    @param state the filter state work with
+   @param coefficients unused; present to match the other transforms
    @returns the Z1 state value
    */
-  static ValueType storageComponent(const State<ValueType>& state, const Coefficients<ValueType>&) noexcept {
+  static ValueType storageComponent(const State<ValueType>& state,
+                                    [[maybe_unused]] const Coefficients<ValueType>& coefficients) noexcept {
     return state.x_z1;
   }
 };
