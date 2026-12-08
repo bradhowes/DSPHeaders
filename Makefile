@@ -62,7 +62,31 @@ test-macOS:
 		-destination platform="$(PLATFORM_MACOS)" \
 		$(XCB)
 
-.PHONY: report test-iOS test-macOS coverage-iOS coverage-macOS coverage-iOS percentage-macOS percentage-iOS
+# Generate static DocC documentation. Xcode's docbuild does not extract symbols from C++-only package targets, so we
+# run clang's ExtractAPI over the public headers ourselves and feed the symbol graph to docc. The headers assume that
+# AudioToolbox and Accelerate are already included, and they are compiled as Objective-C++ with ARC.
+DOCS_DIR = $(PWD)/.docs
+DOCS_INCLUDE = Sources/DSPHeaders/include
+DOCS_HOSTING_BASE_PATH = DSPHeaders
+
+docs:
+	rm -rf "$(DOCS_DIR)"
+	mkdir -p "$(DOCS_DIR)/symbol-graphs"
+	cd $(DOCS_INCLUDE) && xcrun clang -extract-api --product-name=DSPHeaders \
+		-x objective-c++-header -std=c++2b -fobjc-arc \
+		-isysroot "$$(xcrun --show-sdk-path)" \
+		-include AudioToolbox/AudioToolbox.h -include Accelerate/Accelerate.h \
+		-I . $$(find DSPHeaders -name '*.hpp' | sort) \
+		-o "$(DOCS_DIR)/symbol-graphs/DSPHeaders.symbols.json"
+	xcrun docc convert Docs/DSPHeaders.docc \
+		--additional-symbol-graph-dir "$(DOCS_DIR)/symbol-graphs" \
+		--fallback-display-name DSPHeaders \
+		--fallback-bundle-identifier com.braysoftware.DSPHeaders \
+		--transform-for-static-hosting \
+		--hosting-base-path $(DOCS_HOSTING_BASE_PATH) \
+		--output-path "$(DOCS_DIR)/site"
+
+.PHONY: report test-iOS test-macOS coverage-iOS coverage-macOS coverage-iOS percentage-macOS percentage-iOS docs
 
 clean:
-	-rm -rf $(PWD)/.DerivedData-* "$(WORKSPACE)" coverage
+	-rm -rf $(PWD)/.DerivedData-* "$(WORKSPACE)" coverage "$(DOCS_DIR)"
