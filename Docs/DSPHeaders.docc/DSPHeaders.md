@@ -5,7 +5,7 @@ C++23 headers for AUv3 app extensions and digital signal processing.
 ## Overview
 
 These headers were written for use in an audio unit render thread, so no memory allocations are done once rendering
-starts. Although the code is all C++, it is instrumented to support Swift C++ interoperability.
+starts. Although the code is all C++ or (Objective-C++), it is instrumented to support Swift C++ interoperability.
 
 The ``DSPHeaders/EventProcessor`` template serves as the basis for AUv3 audio rendering _kernels_. It uses the
 ["curiously recurring template pattern" (CRTP)](https://en.wikipedia.org/wiki/Curiously_recurring_template_pattern)
