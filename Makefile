@@ -85,6 +85,8 @@ docs:
 		--transform-for-static-hosting \
 		--hosting-base-path $(DOCS_HOSTING_BASE_PATH) \
 		--output-path "$(DOCS_DIR)/site"
+	# DocC has no page at the site root, so send visitors there to the module landing page.
+	cp Docs/redirect.html "$(DOCS_DIR)/site/index.html"
 
 .PHONY: report test-iOS test-macOS coverage-iOS coverage-macOS coverage-iOS percentage-macOS percentage-iOS docs
 
