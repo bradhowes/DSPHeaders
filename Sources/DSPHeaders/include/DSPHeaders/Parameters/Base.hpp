@@ -12,15 +12,7 @@
 #include "DSPHeaders/Parameters/Transformer.hpp"
 #include "DSPHeaders/Types.hpp"
 
-namespace DSPHeaders {
-
-/**
- Namespace contains various classes for working with runtime kernel parameters -- values that can change while the kernel is
- rendering audio samples. Changes to a parameter's value come from outside the render thread, so special care is taken to
- not disrupt any state that the render thread may be accessing. It is the job of the EventProcessor kernel class to move any
- pending values into the render thread while kernel is not actively rendering.
- */
-namespace Parameters {
+namespace DSPHeaders::Parameters {
 
 /**
  Base class that manages a parameter value that can transition from one value to another over some number of sample frames.
@@ -207,6 +199,4 @@ private:
   bool canRamp_;
 };
 
-} // end namespace Parameters
-
-} // end namespace DSPHeaders
+} // end namespace DSPHeaders::Parameters
