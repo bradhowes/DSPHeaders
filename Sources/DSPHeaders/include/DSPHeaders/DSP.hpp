@@ -11,8 +11,10 @@
 
 #include "DSPHeaders/ConstMath.hpp"
 
-// NOTE: the routines below compute in `ValueType` so that float code is not silently promoted to double.
-
+/**
+ Namespace for a collection of routines and classes that are useful for digital signal processing (DSP). They are all
+ templated to work with a `ValueType` type that conforms to the `std::floating_point` constraint.
+ */
 namespace DSPHeaders::DSP {
 
 template <std::floating_point ValueType>
@@ -112,7 +114,7 @@ struct Cubic4thOrder {
   }
 
   static constexpr std::array<WeightsEntry, TableSize> weights_ =
-    ConstMath::make_array<WeightsEntry, TableSize>(generator);
+  ConstMath::make_array<WeightsEntry, TableSize>(generator);
 };
 
 /**

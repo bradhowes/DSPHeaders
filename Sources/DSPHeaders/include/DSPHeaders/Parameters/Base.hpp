@@ -12,12 +12,18 @@
 #include "DSPHeaders/Parameters/Transformer.hpp"
 #include "DSPHeaders/Types.hpp"
 
+/**
+ Namespace contains various classes for working with runtime kernel parameters -- values that can change while the kernel is
+ rendering audio samples. Changes to a parameter's value come from outside the render thread, so special care is taken to
+ not disrupt any state that the render thread may be accessing. It is the job of the EventProcessor kernel class to move any
+ pending values into the render thread while kernel is not actively rendering.
+ */
 namespace DSPHeaders::Parameters {
 
 /**
- Base class that manages a parameter value that can transition from one value to another over some number of frames.
- It does so in a thread-safe manner so that changes coming from AUParameterTree notifications (presumably from UI
- activity) does not modify state that may be in use in a rendering thread.
+ Base class that manages a parameter value that can transition from one value to another over some number of sample frames.
+ This is known as ramping. It does so in a thread-safe manner so that changes coming from AUParameterTree notifications
+ (presumably from UI activity) do not modify state that may be in use in a rendering thread.
 
  A parameter can have an internal representation that differs from an external (UI) one. The parameter holds two
  attributes, `transformIn_` and `transformOut_`, that perform the conversion from external representation to internal

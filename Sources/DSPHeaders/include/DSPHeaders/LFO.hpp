@@ -15,14 +15,8 @@ namespace DSPHeaders {
 enum class LFOWaveform { sinusoid, triangle, sawtooth, square};
 
 /**
- Implementation of a low-frequency oscillator. Can generate:
-
- - sinusoid
- - triangle
- - sawtooth
- - square
-
- The output is bipolar ([-1.0, 1.0]). Use DSP::bipolarToUnipolar to generate values in [0.0, 1.0].
+ Implementation of a low-frequency oscillator that can generate sinusoid, triangle, sawtooth, or square waveform shapes.
+ The output is bipolar ([-1.0, 1.0]). Use `DSP::bipolarToUnipolar` to generate values in [0.0, 1.0].
 
  Loosely based on code found in "Designing Audio Effect Plugins in C++" by Will C. Pirkle (2019).
 

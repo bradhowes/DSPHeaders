@@ -8,6 +8,9 @@
 
 #include "DSPHeaders/Concepts.hpp"
 
+/**
+ Top-level namespace that hols all types and methods defined in the `DSPHeaders` package.
+ */
 namespace DSPHeaders {
 
 /**

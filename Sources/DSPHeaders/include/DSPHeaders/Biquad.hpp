@@ -8,6 +8,12 @@
 
 #include <AudioToolbox/AUParameters.h>
 
+/**
+ The Biquad namespace contains a variety of types and functions to create and use Biquad filters. There are coefficient
+ definitions for 1 and 2 pole filters for low-pass, all-pass, and high-pass types. These can be combined with one of 4
+ biquad transforms: `Direct`, `Canonical`, `DirectTranspose`, and `CanonicalTranspose`. See a good filter book for the
+ tradeoffs betwween them.
+ */
 namespace DSPHeaders::Biquad {
 
 /**

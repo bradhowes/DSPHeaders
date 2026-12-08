@@ -8,7 +8,9 @@ namespace DSPHeaders::Parameters {
 
 /**
  Holds an integer value and handles conversion from/to AUValue representations. Unlike other parameter representations,
- this one does not support ramping -- the change is instantaneous.
+ this one does not support ramping -- the change is instantaneous which can result in audio discontinuities and "clicks". One
+ solution is to cross-fade the transition so that both states are rendered at the same time and mixed together so that the
+ old state is faded out and the new one is faded in.
  */
 class Integral : public Base {
 public:

@@ -7,7 +7,8 @@
 #include <type_traits>
 
 /**
- Collection of compile-time methods that can be used to create lookup tables for various DSP operations.
+ Collection of compile-time methods that can be used to create lookup tables for various DSP operations via C++ `constexpr`
+ expressions.
  */
 namespace DSPHeaders::ConstMath {
 

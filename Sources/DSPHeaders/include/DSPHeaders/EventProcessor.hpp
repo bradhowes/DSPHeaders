@@ -32,7 +32,8 @@ namespace DSPHeaders {
 /**
  Base template class for DSP kernels that provides common functionality. It uses the "Curiously Recurring Template Pattern
  (CRTP)" to interleave base functionality contained in this class with custom functionality from the derived class without the
- need for virtual dispatching.
+ need for virtual dispatching. Its primary purpose is to provide `processAndRender` function that follows the AUv3 AudioUnit
+ calling convention for the `internalRenderBlock` function or `AUInternalRenderBlock` Objective-C type.
 
  It is expected that the template parameter class T defines the following methods which this class will
  invoke at the appropriate times but without any virtual dispatching. The only one that is required is
